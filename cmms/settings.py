@@ -40,6 +40,11 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'corsheaders',
+
+    # =============== LOCAL APPS ===============
+    'accounts',
+    'assets',
+    'organizations',
 ]
 
 MIDDLEWARE = [
@@ -147,3 +152,5 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
 }
+
+AUTH_USER_MODEL = "accounts.User"

@@ -42,9 +42,8 @@ INSTALLED_APPS = [
     'corsheaders',
 
     # =============== LOCAL APPS ===============
-    'accounts',
-    'assets',
     'organizations',
+    'products',
 ]
 
 MIDDLEWARE = [
@@ -152,5 +151,3 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
 }
-
-AUTH_USER_MODEL = "accounts.User"

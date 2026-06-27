@@ -17,11 +17,53 @@ class ProductCategory(models.Model):
         return self.category_name
 
 
+class TrlChoices(models.TextChoices):
+    TRL_1 = "TRL 1"
+    TRL_2 = "TRL 2"
+    TRL_3 = "TRL 3"
+    TRL_4 = "TRL 4"
+    TRL_5 = "TRL 5"
+    TRL_6 = "TRL 6"
+    TRL_7 = "TRL 7"
+    TRL_8 = "TRL 8"
+    TRL_9 = "TRL 9"
+
+class ProductStatusChoices(models.TextChoices):
+    PENDING = "Pending"
+    ACTIVE = "Active"
+    RELEASED = "Released"
+
 class Product(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products")
     product_category = models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
     product_uid = models.CharField(max_length=50, unique=True)
     name = models.CharField(max_length=255)
+    product_serial_num = models.CharField(max_length=255, blank=True)
+    product_version = models.CharField(max_length=255, blank=True)
+    bom_version = models.CharField(max_length=50, blank=True)
+    current_trl = models.CharField(max_length=100, choices=TrlChoices.choices, default="TRL 1")
+    target_trl = models.CharField(max_length=100, choices=TrlChoices.choices, default="TRL 1")
+    project_name = models.CharField(max_length=50)
+    lead_engineer = models.CharField(max_length=50)
+    design_owner = models.CharField(max_length=50, blank=True)
+    start_date = models.DateField(blank=True, null=True)
+    target_date = models.DateField(blank=True, null=True)
+    status = models.CharField(max_length=20, choices=ProductStatusChoices.choices, default="Pending")
+    model_number = models.CharField(max_length=50, blank=True)
+    part_number = models.CharField(max_length=50, blank=True)
+    firmware_version = models.CharField(max_length=20, blank=True)
+    processor = models.CharField(max_length=30, blank=True)
+    memory = models.CharField(max_length=30, blank=True)
+    storage = models.CharField(max_length=30, blank=True)
+    power_supply = models.CharField(max_length=100, blank=True)
+    connectivity = models.CharField(max_length=50, blank=True)
+    interfaces = models.TextField(blank=True)
+    enclosure_type = models.CharField(max_length=50, blank=True)
+    dimensions = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+
 
     class Meta:
         db_table = "product"

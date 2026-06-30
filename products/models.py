@@ -60,8 +60,8 @@ class Product(models.Model):
     interfaces = models.TextField(blank=True)
     enclosure_type = models.CharField(max_length=50, blank=True)
     dimensions = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
-    updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
 
 

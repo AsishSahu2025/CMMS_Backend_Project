@@ -5,7 +5,6 @@ from .views import (
     ComponentCategoryRetrieveAPIView,
     ComponentCategoryUpdateAPIView,
     ComponentCategoryDeleteAPIView,
-
     ComponentCreateAPIView,
     ComponentListAPIView,
     ComponentRetrieveAPIView,

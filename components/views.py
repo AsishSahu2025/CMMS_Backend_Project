@@ -2,6 +2,9 @@ from rest_framework import generics
 from .models import ComponentCategory, Component
 from .serializers import ComponentCategorySerializer, ComponentSerializer
 
+# ===============================================================
+#                       COMPONENT CATEGORIES
+# ===============================================================
 class ComponentCategoryCreateAPIView(generics.CreateAPIView):
     queryset = ComponentCategory.objects.all()
     serializer_class = ComponentCategorySerializer

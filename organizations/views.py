@@ -55,8 +55,7 @@ class CompanyLoginViews(APIView):
         
         token = get_tokens_for_user(company)
         return Response({"Token":token},status=201)
-            
-            
+                       
        
 class ComapnyProfileView(APIView):
     def get(self,request):

@@ -1,7 +1,10 @@
 from rest_framework import generics
-from .models import ComponentCategory, Component
-from .serializers import ComponentCategorySerializer, ComponentSerializer
+from .models import ComponentCategory, Component, ComponentDocument
+from .serializers import ComponentCategorySerializer, ComponentDocumentSerializer, ComponentSerializer
 
+# ===============================================================
+#                       COMPONENT CATEGORIES
+# ===============================================================
 class ComponentCategoryCreateAPIView(generics.CreateAPIView):
     queryset = ComponentCategory.objects.all()
     serializer_class = ComponentCategorySerializer
@@ -46,3 +49,25 @@ class ComponentDeleteAPIView(generics.DestroyAPIView):
     queryset = Component.objects.all()
     serializer_class = ComponentSerializer
 
+# ===============================================================
+#                       COMPONENT DOCUMENTS
+# ===============================================================
+class ComponentDocumentCreateAPIView(generics.CreateAPIView):
+    queryset = ComponentDocument.objects.all()
+    serializer_class = ComponentDocumentSerializer
+
+class ComponentDocumentListAPIView(generics.ListAPIView):
+    queryset = ComponentDocument.objects.all()
+    serializer_class = ComponentDocumentSerializer
+
+class ComponentDocumentRetrieveAPIView(generics.RetrieveAPIView):
+    queryset = ComponentDocument.objects.all()
+    serializer_class = ComponentDocumentSerializer
+
+class ComponentDocumentUpdateAPIView(generics.UpdateAPIView):
+    queryset = ComponentDocument.objects.all()
+    serializer_class = ComponentDocumentSerializer
+
+class ComponentDocumentDeleteAPIView(generics.DestroyAPIView):
+    queryset = ComponentDocument.objects.all()
+    serializer_class = ComponentDocumentSerializer

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ProductCategory, Product
+from .models import ProductCategory, Product, SequenceGenerator
 
 
 @admin.register(ProductCategory)
@@ -12,3 +12,7 @@ class ProductCategoryAdmin(admin.ModelAdmin):
 class ProductAdmin(admin.ModelAdmin):
     list_display = ("company", "name")
     search_fields = ("name", "product_uid")
+
+@admin.register(SequenceGenerator)
+class SequenceGenerator(admin.ModelAdmin):
+    list_display = ["id","company","entity_name", "next_sequence", "created_at", "updated_at"]

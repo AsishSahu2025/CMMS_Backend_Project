@@ -36,7 +36,7 @@ class ProductStatusChoices(models.TextChoices):
 class Product(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products")
     product_category = models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
-    product_uid = models.CharField(max_length=50, unique=True)
+    product_uid = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
     product_serial_num = models.CharField(max_length=255, blank=True)
     product_version = models.CharField(max_length=255, blank=True)
@@ -63,11 +63,35 @@ class Product(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-
-
     class Meta:
         db_table = "product"
-        unique_together = ("company", "name")
 
     def __str__(self):
         return self.name
+    
+
+
+class SequenceGenerator(models.Model):
+    ENTITY_CHOICES = [
+        ("PRODUCT", "Product"),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="sequences")
+    entity_name = models.CharField(max_length=50, choices=ENTITY_CHOICES)
+    next_sequence = models.PositiveBigIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sequence_generator"
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "entity_name"],
+                name="unique_company_entity_sequence"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.company.company_name} - {self.entity_name}"
+    

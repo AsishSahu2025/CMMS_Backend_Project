@@ -64,4 +64,4 @@ class ComapnyProfileView(APIView):
             serializer = CompanySeriaizer(request.user)
         except Exception as e:
             return Response({"error":e})
-        return Response({"message":serializer.data})    
+        return Response({"message":serializer.data})

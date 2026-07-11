@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from .models import ComponentCategory, Component, ComponentDocument
 
+# ==============================================================
+#                   COMPONENT CATEGORY sERIALIZER
+# ==============================================================
 class ComponentCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ComponentCategory
@@ -26,7 +29,9 @@ class ComponentCategorySerializer(serializers.ModelSerializer):
 
         return attrs
 
-
+# ======================================================
+#           COMPONENT SERIALIZER
+# ======================================================
 class ComponentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Component
@@ -53,7 +58,10 @@ class ComponentSerializer(serializers.ModelSerializer):
             })
 
         return attrs
-
+    
+# =============================================================
+#           COMPONENT DOCUMENT SERIALIZER
+# =============================================================
 class ComponentDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = ComponentDocument

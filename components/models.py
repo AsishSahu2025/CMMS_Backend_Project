@@ -2,13 +2,15 @@ from django.db import models
 from products.models import Product
 from organizations.models import Company
 
+# ======================================================
+#           COMPONENT CATEGORY MODEL
+# ======================================================
 class ComponentCategory(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="component_categories")
     name = models.CharField(max_length=100, unique=True)
     code = models.CharField(max_length=30, unique=True, editable=False)
     description = models.TextField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -52,7 +54,9 @@ class ComponentCategory(models.Model):
     def __str__(self):
         return f"{self.code} - {self.name}"
     
-
+# ======================================================
+#                  COMPONENT MODEL
+# ======================================================
 class Component(models.Model):
 
     COMPONENT_TYPE_CHOICES = [
@@ -149,7 +153,11 @@ class Component(models.Model):
 
     def __str__(self):
         return f"{self.component_code} - {self.component_name}"
-    
+
+
+# ======================================================
+#           COMPONENT DOCUMENT MODEL
+# ======================================================
 class ComponentDocument(models.Model):
 
     DOCUMENT_TYPE_CHOICES = [

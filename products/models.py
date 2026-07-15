@@ -84,7 +84,7 @@ class SequenceGenerator(models.Model):
 
     class Meta:
         db_table = "sequence_generator"
-
+             
         constraints = [
             models.UniqueConstraint(
                 fields=["company", "entity_name"],

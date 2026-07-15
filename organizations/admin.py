@@ -1,7 +1,30 @@
 from django.contrib import admin
-from .models import *
+from .models import Company
 
-# Register your models here.
+
 @admin.register(Company)
 class CompanyAdmin(admin.ModelAdmin):
-    list_display = ['id',"company_name","email","phone","password","created_at","updated_at"]
+
+    list_display = (
+        "id",
+        "company_name",
+        "email",
+        "phone",
+        "created_at",
+        "updated_at",
+    )
+
+    search_fields = (
+        "company_name",
+        "email",
+        "phone",
+    )
+
+    list_filter = (
+        "created_at",
+        "updated_at",
+    )
+
+    ordering = (
+        "company_name",
+    )

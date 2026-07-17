@@ -35,7 +35,7 @@ class ProductStatusChoices(models.TextChoices):
 
 class Product(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products")
-    product_category = models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
+    product_category= models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
     product_uid = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
     product_serial_num = models.CharField(max_length=255, blank=True)

@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from products.models import Product
 from organizations.models import Company
 
@@ -79,22 +80,20 @@ class Component(models.Model):
         ("UNDER_TESTING", "Under Testing"),
         ("COMPLETED", "Completed"),
     ]
+
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="components")
     product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="components")
-    category = models.ForeignKey(ComponentCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="components")
+    category = models.ForeignKey("ComponentCategory",on_delete=models.SET_NULL,null=True,blank=True,related_name="components")
     component_name = models.CharField(max_length=255)
-    component_code = models.CharField(max_length=100, unique=True)
+    component_code = models.CharField(max_length=100,unique=True,editable=False)
     component_type = models.CharField(max_length=20,choices=COMPONENT_TYPE_CHOICES)
-    description = models.TextField(blank=True, null=True)
+    description = models.TextField(blank=True,null=True)
     target_spec_rating = models.CharField(max_length=255,blank=True,null=True)
-    manufacturer = models.CharField(max_length=255, blank=True, null=True)
-    part_number = models.CharField(max_length=100, blank=True, null=True)
-    quantity = models.PositiveIntegerField(default=1)
-    # responsible_engineer = models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name="assigned_components")
+    responsible_engineer = models.CharField(max_length=255,blank=True,null=True,help_text="Name of the responsible engineer")
     priority = models.CharField(max_length=20,choices=PRIORITY_CHOICES,default="MEDIUM")
     status = models.CharField(max_length=30,choices=STATUS_CHOICES,default="PLANNED")
-    remarks = models.TextField(blank=True, null=True)
-
+    target_completion = models.DateField(null=True,blank=True)
+    remarks = models.TextField(blank=True,null=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -109,6 +108,7 @@ class Component(models.Model):
                 name="unique_component_per_product_category"
             )
         ]
+
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["component_name"]),
@@ -120,16 +120,19 @@ class Component(models.Model):
             models.Index(fields=["component_type"]),
             models.Index(fields=["product", "status"]),
             models.Index(fields=["category", "status"]),
+            models.Index(fields=["responsible_engineer"]),
+            models.Index(fields=["target_completion"]),
         ]
 
-
     def save(self, *args, **kwargs):
+
         if not self.component_code:
 
-            if self.component_type == "ELECTRONIC":
-                prefix = "ELEC"
-            elif self.component_type == "MECHANICAL":
-                prefix = "MECH"
+            prefix = (
+                "ELEC"
+                if self.component_type == "ELECTRONIC"
+                else "MECH"
+            )
 
             last_component = (
                 Component.objects.filter(
@@ -151,10 +154,8 @@ class Component(models.Model):
 
         super().save(*args, **kwargs)
 
-
     def __str__(self):
         return f"{self.component_code} - {self.component_name}"
-
 
 # ======================================================
 #           COMPONENT DOCUMENT MODEL

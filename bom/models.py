@@ -89,7 +89,7 @@ class BOMItem(models.Model):
         ("GM", "Gram"),
         ("LTR", "Liter"),
     ]
-
+    
     bom = models.ForeignKey(BOM,on_delete=models.CASCADE,related_name="items")
     component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="bom_items")
     sequence = models.PositiveIntegerField(default=1)

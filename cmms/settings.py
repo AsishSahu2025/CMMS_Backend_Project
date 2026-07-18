@@ -71,23 +71,23 @@ WSGI_APPLICATION = 'cmms.wsgi.application'
 
 
 # # ================= DATABASE =================
-# DATABASES = {
-#      "default": {
-#          "ENGINE": "django.db.backends.postgresql",
-#          "NAME": config('DB_NAME', default='cmms_db'),
-#          "USER": config('DB_USER', default='postgres'),
-#          "PASSWORD": config('DB_PASSWORD', default='postgres'),
-#          "HOST": config('DB_HOST', default='localhost'),
-#          "PORT": config('DB_PORT', default='5432'),
-#      }
-#  }
-
 DATABASES = {
-       "default": {
-           "ENGINE": "django.db.backends.sqlite3",
-          "NAME": BASE_DIR / "db.sqlite3",
-      }
-  }
+     "default": {
+         "ENGINE": "django.db.backends.postgresql",
+         "NAME": config('DB_NAME', default='cmms'),
+         "USER": config('DB_USER', default='asish'),
+         "PASSWORD": config('DB_PASSWORD', default='1234567890'),
+         "HOST": config('DB_HOST', default='localhost'),
+         "PORT": config('DB_PORT', default='5432'),
+     }
+ }
+
+# DATABASES = {
+#        "default": {
+#            "ENGINE": "django.db.backends.sqlite3",
+#           "NAME": BASE_DIR / "db.sqlite3",
+#       }
+#   }
 
 # ================= PASSWORD VALIDATION =================
 AUTH_PASSWORD_VALIDATORS = [

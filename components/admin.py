@@ -25,7 +25,9 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
-
+# =====================================================
+#                   COMPONENTS ADMIN
+# =====================================================
 @admin.register(Component)
 class ComponentAdmin(admin.ModelAdmin):
     list_display = (
@@ -35,8 +37,10 @@ class ComponentAdmin(admin.ModelAdmin):
         "product",
         "category",
         "component_type",
-        "status",
+        "responsible_engineer",
+        "target_completion",
         "priority",
+        "status",
         "is_active",
         "created_at",
     )
@@ -44,21 +48,24 @@ class ComponentAdmin(admin.ModelAdmin):
     search_fields = (
         "component_name",
         "component_code",
-        "manufacturer",
-        "part_number",
+        "responsible_engineer",
+        "description",
+        "remarks",
     )
 
     list_filter = (
         "company",
-        "component_type",
-        "status",
-        "priority",
-        "category",
         "product",
+        "category",
+        "component_type",
+        "priority",
+        "status",
         "is_active",
+        "created_at",
     )
 
     autocomplete_fields = (
+        "company",
         "product",
         "category",
     )
@@ -68,6 +75,7 @@ class ComponentAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = (
+        "component_code",
         "created_at",
         "updated_at",
     )
@@ -92,25 +100,31 @@ class ComponentAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "target_spec_rating",
-                    "manufacturer",
-                    "part_number",
-                    "quantity",
                 )
             },
         ),
         (
-            "Status",
+            "Project Information",
             {
                 "fields": (
+                    "responsible_engineer",
+                    "target_completion",
                     "priority",
                     "status",
+                )
+            },
+        ),
+        (
+            "Additional Information",
+            {
+                "fields": (
                     "remarks",
                     "is_active",
                 )
             },
         ),
         (
-            "Audit",
+            "Audit Information",
             {
                 "fields": (
                     "created_at",

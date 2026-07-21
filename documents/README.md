@@ -2,25 +2,26 @@
 
 ## Overview
 
-The **Documents** module is a reusable document management system for the CMMS Backend. It allows attaching documents to multiple entities such as **Products**, **Components**, **BOMs**, **Manufacturers**, and any future modules using Django's **Generic Foreign Key**.
+The **Documents** module is a reusable document management system for the CMMS Backend. It enables uploading and managing documents for multiple entities such as **Products**, **Components**, **BOMs**, **Manufacturers**, and future modules using Django's **Generic Foreign Key (ContentTypes Framework)**.
 
-Instead of creating separate document tables for every module, this module provides a centralized solution for uploading, managing, and retrieving documents.
+Instead of maintaining separate document tables for every module, this module provides a centralized and scalable solution for document storage and management.
 
 ---
 
 # Features
 
-- Common Document Management
-- Upload documents to any CMMS module
+- Centralized Document Management
+- Upload documents to multiple CMMS modules
 - Generic Foreign Key implementation
 - CRUD APIs
-- Authentication using Custom JWT
+- JWT Authentication
 - Search
 - Filtering
 - Ordering
-- File size validation (10 MB)
+- File Size Validation (10 MB)
 - Multi-company support
-- Django Admin support
+- Django Admin integration
+- Automatic deletion of uploaded files when a document is deleted
 
 ---
 
@@ -30,7 +31,7 @@ Instead of creating separate document tables for every module, this module provi
 - Django
 - Django REST Framework
 - PostgreSQL
-- GenericForeignKey (ContentTypes Framework)
+- Django ContentTypes Framework (GenericForeignKey)
 
 ---
 
@@ -41,40 +42,20 @@ Instead of creating separate document tables for every module, this module provi
 | Field | Type | Description |
 |--------|------|-------------|
 | id | AutoField | Primary Key |
-| company | ForeignKey | Organization |
-| content_type | ForeignKey | Django ContentType |
-| object_id | PositiveBigIntegerField | Related Object ID |
-| content_object | GenericForeignKey | Generic Relation |
-| document_name | CharField | Document Name |
-| document_type | CharField | Type of Document |
-| file | FileField | Uploaded File |
-| version | CharField | Document Version |
-| description | TextField | Description |
-| is_active | BooleanField | Active Status |
-| uploaded_at | DateTime | Upload Time |
-| updated_at | DateTime | Last Updated |
-
----
-
-# Supported Document Types
-
-| Value | Description |
-|---------|-------------|
-| DATASHEET | Datasheet |
-| DRAWING | Engineering Drawing |
-| MANUAL | User Manual |
-| CERTIFICATE | Certificate |
-| IMAGE | Image |
-| REPORT | Report |
-| SPECIFICATION | Technical Specification |
-| INVOICE | Invoice |
-| OTHER | Other Documents |
+| company | ForeignKey | Company that owns the document |
+| content_type | ForeignKey | Django ContentType of the related model |
+| object_id | PositiveBigIntegerField | ID of the related object |
+| content_object | GenericForeignKey | Generic relationship |
+| document_name | CharField | Name of the document |
+| file | FileField | Uploaded file |
+| uploaded_at | DateTime | Upload timestamp |
+| updated_at | DateTime | Last update timestamp |
 
 ---
 
 # Generic Foreign Key
 
-The module uses Django Generic Relations.
+The module uses Django's **GenericForeignKey** to associate a document with any model.
 
 ```
 content_type
@@ -82,7 +63,7 @@ object_id
 content_object
 ```
 
-Example
+### Example
 
 | Module | Content Type | Object ID |
 |----------|--------------|-----------|
@@ -90,6 +71,21 @@ Example
 | Component | Component | 5 |
 | BOM | BOM | 3 |
 | Manufacturer | Manufacturer | 2 |
+
+---
+
+# Supported Modules
+
+The Documents module can be integrated with any CMMS module, including:
+
+- Product
+- Component
+- BOM
+- Manufacturer
+- Supplier
+- Asset
+- Machine
+- Any future module
 
 ---
 
@@ -101,22 +97,20 @@ Example
 POST /documents/create/
 ```
 
-### Request Body
+### Request Type
 
 ```
 multipart/form-data
 ```
+
+### Request Fields
 
 | Field | Required |
 |--------|----------|
 | content_type | Yes |
 | object_id | Yes |
 | document_name | Yes |
-| document_type | Yes |
 | file | Yes |
-| version | No |
-| description | No |
-| is_active | No |
 
 ---
 
@@ -129,7 +123,7 @@ GET /documents/list/
 ### Supports
 
 - Search
-- Filter
+- Filtering
 - Ordering
 
 ---
@@ -158,42 +152,51 @@ DELETE /documents/delete/<id>/
 
 ---
 
-# Search Fields
+# Search
+
+Search is supported on:
 
 - document_name
-- version
-- description
 
-Example
+### Example
 
 ```
-GET /documents/list/?search=manual
+GET /documents/list/?search=datasheet
 ```
 
 ---
 
-# Filter Fields
+# Filtering
+
+Supported filters:
 
 - content_type
 - object_id
-- document_type
-- is_active
 
-Example
+### Example
 
 ```
-GET /documents/list/?document_type=MANUAL
+GET /documents/list/?content_type=15&object_id=5
 ```
 
 ---
 
-# Ordering Fields
+# Ordering
+
+Supported ordering fields:
 
 - document_name
-- version
 - uploaded_at
 
-Example
+### Examples
+
+Ascending
+
+```
+GET /documents/list/?ordering=document_name
+```
+
+Descending
 
 ```
 GET /documents/list/?ordering=-uploaded_at
@@ -207,7 +210,7 @@ GET /documents/list/?ordering=-uploaded_at
 
 The serializer prevents duplicate document names for the same object.
 
-Duplicate check is performed on
+Duplicate validation is performed using:
 
 - Company
 - Content Type
@@ -218,13 +221,13 @@ Duplicate check is performed on
 
 ## File Validation
 
-Maximum file size allowed
+Maximum allowed file size:
 
 ```
 10 MB
 ```
 
-If exceeded
+If the uploaded file exceeds the limit, the API returns:
 
 ```
 File size cannot exceed 10 MB.
@@ -248,17 +251,13 @@ Authorization: Bearer <access_token>
 POST /documents/create/
 ```
 
-Form Data
+### Form Data
 
 ```
 content_type = 15
 object_id = 5
 document_name = Power Supply Datasheet
-document_type = DATASHEET
-version = V1.0
-description = Official Datasheet
 file = datasheet.pdf
-is_active = true
 ```
 
 ---
@@ -272,11 +271,7 @@ is_active = true
     "content_type": 15,
     "object_id": 5,
     "document_name": "Power Supply Datasheet",
-    "document_type": "DATASHEET",
     "file": "/media/documents/datasheet.pdf",
-    "version": "V1.0",
-    "description": "Official Datasheet",
-    "is_active": true,
     "uploaded_at": "2026-07-21T10:15:20Z",
     "updated_at": "2026-07-21T10:15:20Z"
 }
@@ -295,12 +290,29 @@ The serializer validates:
 
 ---
 
+# File Management
+
+The Documents module automatically manages uploaded files.
+
+### On Update
+
+- When a new file is uploaded for an existing document, the previous file is automatically deleted.
+
+### On Delete
+
+- When a document record is deleted, the corresponding physical file is also removed from the storage directory.
+
+This prevents unused files from accumulating in the media folder.
+
+---
+
 # Folder Structure
 
 ```
 documents/
 │
 ├── migrations/
+├── __init__.py
 ├── admin.py
 ├── apps.py
 ├── models.py
@@ -312,36 +324,36 @@ documents/
 
 ---
 
-# Advantages of Generic Document Module
+# Advantages
 
-- Single reusable document table
+- Centralized document repository
+- Reusable across all CMMS modules
 - No duplicate document models
-- Easy integration with new modules
+- Generic Foreign Key support
 - Scalable architecture
 - Reduced code duplication
-- Simplified maintenance
-- Better database design
+- Easy maintenance
+- Secure company-level document isolation
 - Supports unlimited CMMS entities
 
 ---
 
 # Future Enhancements
 
-- Document version history
+- Document versioning
 - Soft delete
-- File preview
 - Download API
-- Document approval workflow
-- Access permissions
+- File preview
 - Audit logs
-- Document categories
-- Document tagging
+- Access permissions
 - Bulk upload
-- Cloud storage integration (AWS S3 / Azure Blob / MinIO)
+- Cloud Storage (AWS S3, Azure Blob, MinIO)
+- Document approval workflow
+- Digital signatures
 
 ---
 
 # Developed By
 
 **Rashmi Ranjan Pradhan**  
-Backend Developer
+**Backend Developer**

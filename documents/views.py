@@ -121,3 +121,4 @@ class DocumentDeleteAPIView(BaseAPIView, generics.DestroyAPIView,):
         return Document.objects.filter(
             company=self.request.user
         )
+    

@@ -16,7 +16,7 @@ from .serializers import (
 
 
 # ===============================================================
-# BASE API VIEW
+#                       BASE API VIEW
 # ===============================================================
 
 class BaseAPIView:
@@ -25,7 +25,7 @@ class BaseAPIView:
 
 
 # ===============================================================
-# COMPONENT CATEGORY
+#                       COMPONENT CATEGORY
 # ===============================================================
 
 class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
@@ -96,7 +96,7 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
 
 # ===============================================================
-# COMPONENT
+#                           COMPONENT
 # ===============================================================
 
 class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):

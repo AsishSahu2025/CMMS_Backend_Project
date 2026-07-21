@@ -4,41 +4,59 @@ from .models import Document
 
 @admin.register(Document)
 class DocumentAdmin(admin.ModelAdmin):
-
     list_display = (
-        "document_name",
+        "id",
         "company",
-        "document_type",
+        "document_name",
         "content_type",
         "object_id",
-        "version",
-        "is_active",
         "uploaded_at",
     )
 
     search_fields = (
         "document_name",
-        "description",
-        "version",
+        "company__company_name",
     )
 
     list_filter = (
         "company",
-        "document_type",
         "content_type",
-        "is_active",
+        "uploaded_at",
     )
 
-    raw_id_fields = (
+    autocomplete_fields = (
         "company",
-        "content_type",
+    )
+
+    readonly_fields = (
+        "uploaded_at",
+        "updated_at",
     )
 
     ordering = (
         "-uploaded_at",
     )
 
-    readonly_fields = (
-        "uploaded_at",
-        "updated_at",
+    fieldsets = (
+        (
+            "Document Information",
+            {
+                "fields": (
+                    "company",
+                    "content_type",
+                    "object_id",
+                    "document_name",
+                    "file",
+                )
+            },
+        ),
+        (
+            "Audit Information",
+            {
+                "fields": (
+                    "uploaded_at",
+                    "updated_at",
+                )
+            },
+        ),
     )

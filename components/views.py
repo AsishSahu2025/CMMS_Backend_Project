@@ -7,13 +7,11 @@ from organizations.authentication import CustomJWTAuthentication
 from .models import (
     ComponentCategory,
     Component,
-    ComponentDocument,
 )
 
 from .serializers import (
     ComponentCategorySerializer,
     ComponentSerializer,
-    ComponentDocumentSerializer,
 )
 
 
@@ -185,87 +183,5 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
     def get_queryset(self):
         return Component.objects.filter(
-            company=self.request.user
-        )
-
-
-# ===============================================================
-# COMPONENT DOCUMENT
-# ===============================================================
-
-class ComponentDocumentCreateAPIView(BaseAPIView, generics.CreateAPIView):
-    serializer_class = ComponentDocumentSerializer
-
-    def perform_create(self, serializer):
-        serializer.save(company=self.request.user)
-
-
-class ComponentDocumentListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = ComponentDocumentSerializer
-
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
-
-    filterset_fields = (
-        "component",
-        "document_type",
-        "is_active",
-    )
-
-    search_fields = (
-        "document_name",
-        "description",
-        "version",
-    )
-
-    ordering_fields = (
-        "document_name",
-        "version",
-        "uploaded_at",
-    )
-
-    ordering = ("-uploaded_at",)
-
-    def get_queryset(self):
-        return ComponentDocument.objects.filter(
-            company=self.request.user
-        ).select_related(
-            "company",
-            "component",
-        )
-
-
-class ComponentDocumentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = ComponentDocumentSerializer
-
-    def get_queryset(self):
-        return ComponentDocument.objects.filter(
-            company=self.request.user
-        ).select_related(
-            "company",
-            "component",
-        )
-
-
-class ComponentDocumentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = ComponentDocumentSerializer
-
-    def get_queryset(self):
-        return ComponentDocument.objects.filter(
-            company=self.request.user
-        ).select_related(
-            "company",
-            "component",
-        )
-
-
-class ComponentDocumentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = ComponentDocumentSerializer
-
-    def get_queryset(self):
-        return ComponentDocument.objects.filter(
             company=self.request.user
         )

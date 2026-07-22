@@ -347,9 +347,6 @@ documents/
 - Audit logs
 - Access permissions
 - Bulk upload
-- Cloud Storage (AWS S3, Azure Blob, MinIO)
-- Document approval workflow
-- Digital signatures
 
 ---
 

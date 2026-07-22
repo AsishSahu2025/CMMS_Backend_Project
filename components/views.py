@@ -1,3 +1,5 @@
+from requests import Response
+from rest_framework import generics, status
 from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
@@ -67,7 +69,9 @@ class ComponentCategoryListAPIView(BaseAPIView, generics.ListAPIView):
             company=self.request.user
         )
 
-
+# ===================================================================
+#                    COMPONENT CATEGORY RETRIVE VIEW
+# ===================================================================
 class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -75,8 +79,23 @@ class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
         return ComponentCategory.objects.filter(
             company=self.request.user
         )
+    
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
 
+        return Response(
+            {
+                "success": True,
+                "message": "Component category retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
+# ================================================================
+#                   COMPONENTS CATEGORY UPDATE VIEW
+# ================================================================
 class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -84,8 +103,32 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         return ComponentCategory.objects.filter(
             company=self.request.user
         )
+    
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
 
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+        )
 
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# =================================================================
+#                   COMPONENT CATEGORY DELETE VIEW
+# =================================================================
 class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -93,19 +136,50 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
         return ComponentCategory.objects.filter(
             company=self.request.user
         )
+    
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        component_name = instance.component_name
 
+        self.perform_destroy(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Component category '{component_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+# =========================================================================================================================================================================
+#                                                                                   COMPONENT
+# =========================================================================================================================================================================
 
 # ===============================================================
-#                           COMPONENT
+#                   COMPONENT5 CREATE VIEW
 # ===============================================================
-
 class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = ComponentSerializer
 
-    def perform_create(self, serializer):
-        serializer.save(company=self.request.user)
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
+        serializer.save(company=request.user)
 
+        return Response(
+            {
+                "success": True,
+                "message": "Document uploaded successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+# ===========================================================
+#                  COMPONENTS LIST VIEW
+# ===========================================================
 class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = ComponentSerializer
 
@@ -151,7 +225,9 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
             "category",
         )
 
-
+# ===================================================================
+#                    COMPONENT RETRIVE VIEW
+# ===================================================================
 class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
     serializer_class = ComponentSerializer
 
@@ -163,8 +239,23 @@ class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
             "product",
             "category",
         )
+    
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
 
+        return Response(
+            {
+                "success": True,
+                "message": "Component retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
+# ================================================================
+#                   COMPONENTS UPDATE VIEW
+# ================================================================
 class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = ComponentSerializer
 
@@ -176,12 +267,50 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
             "product",
             "category",
         )
+    
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
 
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+        )
 
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# =================================================================
+#                   COMPONENT DELETE VIEW
+# =================================================================
 class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = ComponentSerializer
 
     def get_queryset(self):
         return Component.objects.filter(
             company=self.request.user
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        component_name = instance.component_name
+
+        self.perform_destroy(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Component '{component_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
         )

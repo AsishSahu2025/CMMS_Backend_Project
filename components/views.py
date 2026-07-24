@@ -1,42 +1,48 @@
-from requests import Response
-from rest_framework import generics, status
+from rest_framework.response import Response
+from rest_framework import status
 from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 
 from organizations.authentication import CustomJWTAuthentication
 
-from .models import (
-    ComponentCategory,
-    Component,
-)
-
-from .serializers import (
-    ComponentCategorySerializer,
-    ComponentSerializer,
-)
-
+from .models import (ComponentCategory,Component,)
+from .serializers import (ComponentCategorySerializer,ComponentSerializer,)
 
 # ===============================================================
 #                       BASE API VIEW
 # ===============================================================
-
 class BaseAPIView:
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-
+# =========================================================================================================================
+#                                                     COMPONENT CATEGORY
+# =========================================================================================================================
 # ===============================================================
-#                       COMPONENT CATEGORY
+#                       COMPONENT CATEGORY CREATE
 # ===============================================================
-
 class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = ComponentCategorySerializer
 
-    def perform_create(self, serializer):
-        serializer.save(company=self.request.user)
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+    
+        serializer.save(company=request.user)
+    
+        return Response(
+            {
+                "success": True,
+                "message": "Component category cretaed successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
-
+# ===============================================================
+#                       COMPONENT CATEGORY LIST
+# ===============================================================
 class ComponentCategoryListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -127,7 +133,7 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
 # =================================================================
-#                   COMPONENT CATEGORY DELETE VIEW
+#                  COMPONENT CATEGORY DELETE VIEW
 # =================================================================
 class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = ComponentCategorySerializer
@@ -139,22 +145,21 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        component_name = instance.component_name
+        component_category_name = instance.component_category_name
 
         self.perform_destroy(instance)
 
         return Response(
             {
                 "success": True,
-                "message": f"Component category '{component_name}' deleted successfully."
+                "message": f"Component category '{component_category_name}' deleted successfully."
             },
             status=status.HTTP_200_OK
         )
 
-
-# =========================================================================================================================================================================
-#                                                                                   COMPONENT
-# =========================================================================================================================================================================
+# ==========================================================================================================================
+#                                                           COMPONENT
+# ==========================================================================================================================
 
 # ===============================================================
 #                   COMPONENT5 CREATE VIEW
@@ -314,3 +319,4 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
             },
             status=status.HTTP_200_OK
         )
+    

@@ -150,7 +150,7 @@ class Component(models.Model):
             else:
                 new_number = 1
 
-            self.component_code = f"{prefix}{new_number:03d}"
+            self.component_code = f"{prefix}-{new_number:03d}"
 
         super().save(*args, **kwargs)
 

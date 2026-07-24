@@ -1,6 +1,7 @@
 from pathlib import Path
-from decouple import config
+import os
 from datetime import timedelta
+from decouple import config
 
 # ================= BASE DIR =================
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -78,7 +79,7 @@ DATABASES = {
          "ENGINE": "django.db.backends.postgresql",
          "NAME": config('DB_NAME', default='cmms_db'),
          "USER": config('DB_USER', default='postgres'),
-         "PASSWORD": config('DB_PASSWORD', default='postgres'),
+         "PASSWORD": config('DB_PASSWORD', default='postgres123'),
          "HOST": config('DB_HOST', default='localhost'),
          "PORT": config('DB_PORT', default='5432'),
      }
@@ -121,16 +122,8 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
-# ================= CORS =================
+# ================= CORS =================#
 CORS_ALLOW_ALL_ORIGINS = True
-
-
-# ================= REST FRAMEWORK =================
-REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': (
-        'organizations.authentication.CustomJWTAuthentication',
-    ),
-}
 
 #--------------------- JWT SETTINGS ----------------------
 
@@ -143,12 +136,13 @@ SIMPLE_JWT = {
 }
 
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        "organizations.authentication.CustomJWTAuthentication",  
+    ),
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 10,
-
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
-    ],
-}
+    ],}

@@ -4,14 +4,20 @@ from organizations.models import Company
 # Create your models here.
 class ProductCategory(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products_category")
-    category_name = models.CharField(max_length=255,unique=True)
-    description = models.TextField()
+   #category_name = models.CharField(max_length=255,unique=True)
+    category_name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "product_category"
-        unique_together = ("company","category_name")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "category_name"],
+                name="unique_company_category"
+            )
+        ]
 
     def __str__(self):
         return self.category_name

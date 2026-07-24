@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import ComponentCategory, Component, ComponentDocument
+from .models import ComponentCategory, Component
 
 
 # ==============================================================
@@ -90,61 +90,3 @@ class ComponentSerializer(serializers.ModelSerializer):
             })
 
         return attrs
-
-
-# ==============================================================
-#             COMPONENT DOCUMENT SERIALIZER
-# ==============================================================
-class ComponentDocumentSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = ComponentDocument
-        fields = "__all__"
-        read_only_fields = ["company"]
-
-    def validate(self, attrs):
-        company = self.instance.company if self.instance else self.context["request"].user
-
-        component = attrs.get(
-            "component",
-            self.instance.component if self.instance else None,
-        )
-
-        document_type = attrs.get(
-            "document_type",
-            self.instance.document_type if self.instance else None,
-        )
-
-        if component and component.company != company:
-            raise serializers.ValidationError({
-                "component": "Invalid component."
-            })
-
-        queryset = ComponentDocument.objects.filter(
-            company=company,
-            component=component,
-            document_type=document_type,
-        )
-
-        if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
-
-        if queryset.exists():
-            raise serializers.ValidationError({
-                "document_type": "A document of this type already exists for the selected component."
-            })
-
-        return attrs
-
-    # ==========================================================
-    #               FILE SIZE VALIDATION
-    # ==========================================================
-    def validate_file(self, value):
-        max_size = 10 * 1024 * 1024 # (10MB)
-
-        if value.size > max_size:
-            raise serializers.ValidationError(
-                "File size cannot exceed 10 MB."
-            )
-
-        return value

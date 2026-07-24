@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     'organizations',
     'products',
     'components',
+    'documents',
     'bom',
 ]
 
@@ -125,6 +126,22 @@ STATIC_URL = 'static/'
 # ================= CORS =================#
 CORS_ALLOW_ALL_ORIGINS = True
 
+# ================= REST FRAMEWORK =================
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'organizations.authentication.CustomJWTAuthentication',
+    ),
+
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 10,
+
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+}
+
 #--------------------- JWT SETTINGS ----------------------
 
 SIMPLE_JWT = {
@@ -135,14 +152,3 @@ SIMPLE_JWT = {
     "USER_ID_CLAIM": "user_id",
 }
 
-REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        "organizations.authentication.CustomJWTAuthentication",  
-    ),
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "PAGE_SIZE": 10,
-    "DEFAULT_FILTER_BACKENDS": [
-        "django_filters.rest_framework.DjangoFilterBackend",
-        "rest_framework.filters.SearchFilter",
-        "rest_framework.filters.OrderingFilter",
-    ],}

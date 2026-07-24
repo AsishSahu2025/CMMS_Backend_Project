@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import ComponentCategory, Component, ComponentDocument
+from .models import ComponentCategory, Component
 
 
 @admin.register(ComponentCategory)
@@ -25,7 +25,9 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
-
+# =====================================================
+#                   COMPONENTS ADMIN
+# =====================================================
 @admin.register(Component)
 class ComponentAdmin(admin.ModelAdmin):
     list_display = (
@@ -35,8 +37,10 @@ class ComponentAdmin(admin.ModelAdmin):
         "product",
         "category",
         "component_type",
-        "status",
+        "responsible_engineer",
+        "target_completion",
         "priority",
+        "status",
         "is_active",
         "created_at",
     )
@@ -44,21 +48,24 @@ class ComponentAdmin(admin.ModelAdmin):
     search_fields = (
         "component_name",
         "component_code",
-        "manufacturer",
-        "part_number",
+        "responsible_engineer",
+        "description",
+        "remarks",
     )
 
     list_filter = (
         "company",
-        "component_type",
-        "status",
-        "priority",
-        "category",
         "product",
+        "category",
+        "component_type",
+        "priority",
+        "status",
         "is_active",
+        "created_at",
     )
 
     autocomplete_fields = (
+        "company",
         "product",
         "category",
     )
@@ -68,6 +75,7 @@ class ComponentAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = (
+        "component_code",
         "created_at",
         "updated_at",
     )
@@ -92,25 +100,31 @@ class ComponentAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "target_spec_rating",
-                    "manufacturer",
-                    "part_number",
-                    "quantity",
                 )
             },
         ),
         (
-            "Status",
+            "Project Information",
             {
                 "fields": (
+                    "responsible_engineer",
+                    "target_completion",
                     "priority",
                     "status",
+                )
+            },
+        ),
+        (
+            "Additional Information",
+            {
+                "fields": (
                     "remarks",
                     "is_active",
                 )
             },
         ),
         (
-            "Audit",
+            "Audit Information",
             {
                 "fields": (
                     "created_at",
@@ -118,67 +132,4 @@ class ComponentAdmin(admin.ModelAdmin):
                 )
             },
         ),
-    )
-
-# ==========================================================
-# Component Document Admin
-# ==========================================================
-@admin.register(ComponentDocument)
-class ComponentDocumentAdmin(admin.ModelAdmin):
-    list_display = (
-        "id",
-        "document_name",
-        "component",
-        "document_type",
-        "version",
-        "is_active",
-        "uploaded_at",
-    )
-
-    list_filter = (
-        "document_type",
-        "company",
-        "is_active",
-    )
-
-    search_fields = (
-        "document_name",
-        "component__component_name",
-        "component__component_code",
-    )
-
-    ordering = (
-        "-uploaded_at",
-    )
-
-    readonly_fields = (
-        "uploaded_at",
-        "updated_at",
-    )
-
-    fieldsets = (
-        ("Document Information", {
-            "fields": (
-                "company",
-                "component",
-                "document_name",
-                "document_type",
-                "file",
-                "version",
-                "description",
-            )
-        }),
-
-        ("Status", {
-            "fields": (
-                "is_active",
-            )
-        }),
-
-        ("Audit Information", {
-            "fields": (
-                "uploaded_at",
-                "updated_at",
-            )
-        }),
     )

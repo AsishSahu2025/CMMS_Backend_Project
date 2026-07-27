@@ -1,6 +1,6 @@
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
-from .models import Product
+from .models import Product, StatusChoices
 from .serializers import ProductCreateSerializer, ProductUpdateSerializer
 from .utils import generate_product_uid
 
@@ -13,7 +13,7 @@ class ProductAddAPIView(generics.CreateAPIView):
     def perform_create(self, serializer):
         company = self.request.user
         product_uid = generate_product_uid(company)
-        serializer.save(company=company, product_uid=product_uid)
+        serializer.save(company=company, product_uid=product_uid, status=StatusChoices.IN_DEVELOPMENT)
 
                                                                                                              
 class ProductUpdateView(generics.UpdateAPIView):

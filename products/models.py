@@ -4,8 +4,9 @@ from organizations.models import Company
 # Create your models here.
 class ProductCategory(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products_category")
-    category_name = models.CharField(max_length=255,unique=True)
-    description = models.TextField()
+    category_name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -17,21 +18,31 @@ class ProductCategory(models.Model):
         return self.category_name
 
 
+class LifecycleStageChoices(models.TextChoices):
+    PROTOTYPE = "PROTOTYPE", "Prototype"
+
+
 class TrlChoices(models.TextChoices):
-    TRL_1 = "TRL 1"
-    TRL_2 = "TRL 2"
-    TRL_3 = "TRL 3"
-    TRL_4 = "TRL 4"
-    TRL_5 = "TRL 5"
-    TRL_6 = "TRL 6"
-    TRL_7 = "TRL 7"
-    TRL_8 = "TRL 8"
-    TRL_9 = "TRL 9"
+    TRL_1 = "TRL 1", "TRL 1"
+    TRL_2 = "TRL 2", "TRL 2"
+    TRL_3 = "TRL 3", "TRL 3"
+    TRL_4 = "TRL 4", "TRL 4"
+    TRL_5 = "TRL 5", "TRL 5"
+    TRL_6 = "TRL 6", "TRL 6"
+    TRL_7 = "TRL 7", "TRL 7"
+    TRL_8 = "TRL 8", "TRL 8"
+    TRL_9 = "TRL 9", "TRL 9"
+
+
+class StatusChoices(models.TextChoices):
+    IN_DEVELOPMENT = "IN DEVELOPMENT", "In Development"
+    RELEASED = "RELEASED", "Released"
+
 
 class ProductStatusChoices(models.TextChoices):
-    PENDING = "Pending"
-    ACTIVE = "Active"
-    RELEASED = "Released"
+    PROTOTYPE = "PROTOTYPE", "Prototype"
+    LAB_TESTING = "LAB TESTING", "Lab Testing"
+    MAINTENANCE = "MAINTENANCE", "Maintenance"
 
 class Product(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products")
@@ -41,17 +52,20 @@ class Product(models.Model):
     product_serial_num = models.CharField(max_length=255, blank=True)
     product_version = models.CharField(max_length=255, blank=True)
     bom_version = models.CharField(max_length=50, blank=True)
-    current_trl = models.CharField(max_length=100, choices=TrlChoices.choices, default="TRL 1")
-    target_trl = models.CharField(max_length=100, choices=TrlChoices.choices, default="TRL 1")
+    lifecycle_stage = models.CharField(max_length=20, choices=LifecycleStageChoices.choices)
+    current_trl = models.CharField(max_length=100, choices=TrlChoices.choices)
+    target_trl = models.CharField(max_length=100, choices=TrlChoices.choices)
     project_name = models.CharField(max_length=50)
     lead_engineer = models.CharField(max_length=50)
     design_owner = models.CharField(max_length=50, blank=True)
     start_date = models.DateField(blank=True, null=True)
     target_date = models.DateField(blank=True, null=True)
-    status = models.CharField(max_length=20, choices=ProductStatusChoices.choices, default="Pending")
+    status = models.CharField(max_length=20, choices=ProductStatusChoices.choices, default=StatusChoices.IN_DEVELOPMENT)
+    product_status = models.CharField(max_length=20, choices=ProductStatusChoices.choices)
     model_number = models.CharField(max_length=50, blank=True)
     part_number = models.CharField(max_length=50, blank=True)
     firmware_version = models.CharField(max_length=20, blank=True)
+    hardware_version = models.CharField(max_length=50, blank=True)
     processor = models.CharField(max_length=30, blank=True)
     memory = models.CharField(max_length=30, blank=True)
     storage = models.CharField(max_length=30, blank=True)

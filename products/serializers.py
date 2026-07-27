@@ -135,7 +135,7 @@ class addproductcategoryserializer(serializers.ModelSerializer):
 class ListProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
-        fields = [ "category_name" ]
+        fields = ["id", "category_name" ]
         read_only_fields = ["company"]
         
     def validate(self, attrs):

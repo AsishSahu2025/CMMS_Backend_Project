@@ -1,18 +1,24 @@
+
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .models import Product, ProductCategory, StatusChoices
 from .serializers import (
-    ListProductCategorySerializer,
     ProductCreateSerializer,
     ProductDeleteSerializer,
     ProductUpdateSerializer,
     ProductListSerializer,
     ProductDetailSerializer,
-    addproductcategoryserializer,
+    AddProductCategorySerializer,
     ProductCategoryDeleteSerializer,
-)
-from .utils import generate_product_uid
+    ListProductCategorySerializer,
+) 
+import uuid
+
+
+def generate_product_uid(company):
+    return str(uuid.uuid4())
+
 
 # -------------  Add Product View -----------------
 
@@ -111,7 +117,7 @@ class ProductDetailView(generics.RetrieveAPIView): # fetch a single product's de
 #--------------------Add Product Category View--------------------  
 class ProductCategoryAddAPIView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated]
-    serializer_class = addproductcategoryserializer
+    serializer_class = AddProductCategorySerializer
 
     def perform_create(self, serializer):
         company = self.request.user
@@ -154,4 +160,21 @@ class ProductCategoryDeleteView(generics.DestroyAPIView):
             },
             status=status.HTTP_200_OK
         )
+class ProductCategoryUpdateView(generics.UpdateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = AddProductCategorySerializer
+    lookup_field = "id"
+    
+    def get_queryset(self):
+        return ProductCategory.objects.filter(company=self.request.user)
+    def perform_update(self, serializer):
+        company = self.request.user
+        serializer.save(company=company)    
+
+
+
+    
+   
+    
+    
     

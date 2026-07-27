@@ -113,11 +113,12 @@ class ProductDeleteSerializer(serializers.ModelSerializer):
         
         
 #----------------------AddProductCategory Serializers -----------------
-class addproductcategoryserializer(serializers.ModelSerializer):
+class AddProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
         fields = "__all__"
         read_only_fields = ["company"]
+    
     def validate(self, attrs):
         company = self.context['request'].user
         category_name = attrs.get("category_name")
@@ -128,11 +129,7 @@ class addproductcategoryserializer(serializers.ModelSerializer):
         return attrs
     
     
-    
-    
-    
-#----------------------View ProductCategory Serializers -----------------  
-    
+#----------------------ListProductCategory Serializers -----------------
 class ListProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
@@ -146,11 +143,7 @@ class ListProductCategorySerializer(serializers.ModelSerializer):
         if ProductCategory.objects.filter(company=company, category_name=category_name).exists():
             raise serializers.ValidationError({"message": "Product_Category with the given name is already associated with this company."})
         
-        return attrs
-    
-    
-    
-    
+        return attrs    
     
 #----------------------Delete ProductCategory Serializers -----------------
 
@@ -158,3 +151,4 @@ class ProductCategoryDeleteSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
         fields = []
+        

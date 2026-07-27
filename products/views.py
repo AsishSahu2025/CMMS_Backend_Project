@@ -40,9 +40,6 @@ class ProductAddAPIView(generics.CreateAPIView):
             status=status.HTTP_201_CREATED
         )
         
-        
-        
-        
 # ---------------------  Update Product View -----------------
                                                                                                              
 class ProductUpdateView(generics.UpdateAPIView):

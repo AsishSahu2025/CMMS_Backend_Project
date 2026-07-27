@@ -35,7 +35,7 @@ class ComponentAdmin(admin.ModelAdmin):
         "component_code",
         "component_name",
         "product",
-        "category",
+        # "category",
         "component_type",
         "responsible_engineer",
         "target_completion",
@@ -56,7 +56,7 @@ class ComponentAdmin(admin.ModelAdmin):
     list_filter = (
         "company",
         "product",
-        "category",
+        # "category",
         "component_type",
         "priority",
         "status",
@@ -67,7 +67,7 @@ class ComponentAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "product",
-        "category",
+        # "category",
     )
 
     ordering = (
@@ -87,7 +87,7 @@ class ComponentAdmin(admin.ModelAdmin):
                 "fields": (
                     "company",
                     "product",
-                    "category",
+                    # "category",
                     "component_name",
                     "component_code",
                     "component_type",

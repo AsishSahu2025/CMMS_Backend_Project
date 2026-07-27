@@ -1,19 +1,24 @@
-from rest_framework_simplejwt.authentication import JWTAuthentication  # type: ignore[import]
-from rest_framework.exceptions import AuthenticationFailed  # type: ignore[import]
-from .models import *
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework.exceptions import AuthenticationFailed
+
+from .models import Company
+
 
 class CustomJWTAuthentication(JWTAuthentication):
-   # def authenticate(self, request):
-   #     return super().authenticate(request)
-    
+
     def get_user(self, validated_token):
+
         user_id = validated_token.get("user_id")
+
         if user_id is None:
-            raise AuthenticationFailed("Invalid token: user_id not found")
+            raise AuthenticationFailed(
+                "Invalid token."
+            )
 
         try:
-            user = Company.objects.get(id=user_id)
-        except Company.DoesNotExist:
-            raise AuthenticationFailed("User not found")
+            return Company.objects.get(id=user_id)
 
-        return user
+        except Company.DoesNotExist:
+            raise AuthenticationFailed(
+                "Company not found."
+            )

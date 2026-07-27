@@ -6,11 +6,15 @@ from .models import ComponentCategory, Component
 #               COMPONENT CATEGORY SERIALIZER
 # ==============================================================
 class ComponentCategorySerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
 
     class Meta:
         model = ComponentCategory
         fields = "__all__"
         read_only_fields = ["company", "code"]
+
+    def get_name(self, obj):
+        return obj.name.replace(" Components", "")
 
     def validate(self, attrs):
         company = self.instance.company if self.instance else self.context["request"].user

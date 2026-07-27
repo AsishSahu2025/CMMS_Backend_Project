@@ -28,9 +28,6 @@ class ProductAddAPIView(generics.CreateAPIView):
 
         
         
-        
-        
-        
 # ---------------------  Update Product View -----------------
                                                                                                              
 class ProductUpdateView(generics.UpdateAPIView):

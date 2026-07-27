@@ -16,7 +16,6 @@ class BaseAPIView:
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
-
 # ===============================================================
 #                       CREATE DOCUMENT
 # ===============================================================
@@ -86,9 +85,8 @@ class DocumentListAPIView(BaseAPIView, generics.ListAPIView):
             )
         )
 
-
 # ===============================================================
-#                     RETRIEVE DOCUMENT
+#                     RETRIVE DOCUMENT
 # ===============================================================
 class DocumentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView,):
     serializer_class = DocumentSerializer
@@ -116,8 +114,7 @@ class DocumentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView,):
             },
             status=status.HTTP_200_OK,
         )
-
-
+    
 # ===============================================================
 #                     UPDATE DOCUMENT
 # ===============================================================

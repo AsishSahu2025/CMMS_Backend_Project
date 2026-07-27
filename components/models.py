@@ -37,13 +37,16 @@ class ComponentCategory(models.Model):
             prefix = self.name.upper().replace(" ", "")[:4]
 
             last_category = (
-                ComponentCategory.objects.filter(code__startswith=prefix)
-                .order_by("-code")
+                ComponentCategory.objects.filter(
+                    company=self.company,
+                    code__startswith=prefix,
+                )
+                .order_by("-id")
                 .first()
             )
 
             if last_category:
-                last_number = int(last_category.code[len(prefix):])
+                last_number = int(last_category.code.split("-")[-1])
                 new_number = last_number + 1
             else:
                 new_number = 1
@@ -51,9 +54,6 @@ class ComponentCategory(models.Model):
             self.code = f"{prefix}-{new_number:03d}"
 
         super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f"{self.code} - {self.name}"
     
     
 # ======================================================

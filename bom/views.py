@@ -25,10 +25,22 @@ class BaseAPIView:
 
 class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = BOMSerializer
-    queryset = BOM.objects.all()
 
-    def perform_create(self, serializer):
-        serializer.save(company=self.request.user)
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        serializer.save(company=request.user)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM created successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
 
 
 class BOMListAPIView(BaseAPIView, generics.ListAPIView):
@@ -84,6 +96,18 @@ class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
             )
         )
 
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = BOMSerializer
@@ -96,6 +120,27 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
                 "product",
             )
         )
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
@@ -106,14 +151,41 @@ class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
             company=self.request.user
         )
 
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        bom_name = instance.bom_name
+    
+        self.perform_destroy(instance)
+    
+        return Response(
+            {
+                "success": True,
+                "message": f"BOM '{bom_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
+        )   
 
-# ===============================================================
-#                          BOM ITEMS
-# ===============================================================
+# =================================================================================================================
+#                                                   BOM ITEMS
+# =================================================================================================================
 
 class BOMItemCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = BOMItemSerializer
-    queryset = BOMItem.objects.all()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        serializer.save(company=request.user)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM items created successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class BOMItemListAPIView(BaseAPIView, generics.ListAPIView):
@@ -177,6 +249,19 @@ class BOMItemRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
             )
         )
 
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM items retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 class BOMItemUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = BOMItemSerializer
@@ -193,6 +278,28 @@ class BOMItemUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
             )
         )
 
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM items updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 class BOMItemDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = BOMItemSerializer
@@ -204,14 +311,14 @@ class BOMItemDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        component_name = instance.component_name
+        bom_item_name = instance.bom_item_name
     
         self.perform_destroy(instance)
     
         return Response(
             {
                 "success": True,
-                "message": f"Component '{component_name}' deleted successfully."
+                "message": f"BOM '{bom_item_name}' deleted successfully."
             },
             status=status.HTTP_200_OK
         )   

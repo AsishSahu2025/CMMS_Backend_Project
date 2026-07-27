@@ -1,10 +1,21 @@
-from rest_framework import generics
+from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
-from .models import Product, StatusChoices
-from .serializers import ProductCreateSerializer, ProductUpdateSerializer
+from rest_framework.response import Response
+from .models import Product, ProductCategory, StatusChoices
+from .serializers import (
+    ListProductCategorySerializer,
+    ProductCreateSerializer,
+    ProductDeleteSerializer,
+    ProductUpdateSerializer,
+    ProductListSerializer,
+    ProductDetailSerializer,
+    addproductcategoryserializer,
+    ProductCategoryDeleteSerializer,
+)
 from .utils import generate_product_uid
 
-# Create your views here.
+# -------------  Add Product View -----------------
+
 class ProductAddAPIView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated]
     queryset = Product.objects.all()
@@ -15,6 +26,12 @@ class ProductAddAPIView(generics.CreateAPIView):
         product_uid = generate_product_uid(company)
         serializer.save(company=company, product_uid=product_uid, status=StatusChoices.IN_DEVELOPMENT)
 
+        
+        
+        
+        
+        
+# ---------------------  Update Product View -----------------
                                                                                                              
 class ProductUpdateView(generics.UpdateAPIView):
     permission_classes = [IsAuthenticated]
@@ -22,8 +39,110 @@ class ProductUpdateView(generics.UpdateAPIView):
     lookup_field = "product_uid"
 
     def get_queryset(self):
+       
         return Product.objects.filter(company = self.request.user)
     
+    
+    
+    
+    
+# ---------------------  List All Products View -----------------
+class AllProductView(generics.ListAPIView): # fetch all products for the authenticated company
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductListSerializer
 
-class AllProductView(generics.ListAPIView):
-    pass
+    def get_queryset(self):
+        return (
+            Product.objects
+            .filter(company=self.request.user)
+            .select_related("product_category")
+        )
+        
+        
+        
+        
+
+#---------------------  Delete Product View -----------------
+class ProductDeleteView(generics.DestroyAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductDeleteSerializer  
+    lookup_field = "product_uid"
+
+    def get_queryset(self):
+        return Product.objects.filter(company=self.request.user)
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        product_name = instance.name
+        self.perform_destroy(instance)
+
+        return Response(
+            {
+                "status": True,
+                "message": f"Product '{product_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
+    )
+        
+        
+        
+        
+        
+#---------------------  Product Detail View -----------------        
+class ProductDetailView(generics.RetrieveAPIView): # fetch a single product's details
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductDetailSerializer
+    lookup_field = "product_uid"
+    
+    def get_queryset(self):
+        return Product.objects.filter(company=self.request.user)
+    
+    
+    
+    
+#--------------------Add Product Category View--------------------  
+class ProductCategoryAddAPIView(generics.CreateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = addproductcategoryserializer
+
+    def perform_create(self, serializer):
+        company = self.request.user
+        serializer.save(company=company)
+        
+        
+        
+        
+        
+# --------------------List Product Category View--------------------       
+class ProductCategoryListView(generics.ListAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ListProductCategorySerializer
+
+    def get_queryset(self):
+        return ProductCategory.objects.filter(company=self.request.user)
+    
+    
+    
+    
+    
+#  --------------------Delete Product Category View--------------------
+class ProductCategoryDeleteView(generics.DestroyAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductCategoryDeleteSerializer
+    lookup_field = "id"
+
+    def get_queryset(self):
+        return ProductCategory.objects.filter(company=self.request.user)
+    
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        category_name = instance.category_name
+        self.perform_destroy(instance)
+
+        return Response(
+            {
+                "status": True,
+                "message": f"Product Category '{category_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
+        )
+    

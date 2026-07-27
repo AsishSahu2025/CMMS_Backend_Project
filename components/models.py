@@ -150,47 +150,9 @@ class Component(models.Model):
             else:
                 new_number = 1
 
-            self.component_code = f"{prefix}{new_number:03d}"
+            self.component_code = f"{prefix}-{new_number:03d}"
 
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.component_code} - {self.component_name}"
-
-# ======================================================
-#           COMPONENT DOCUMENT MODEL
-# ======================================================
-class ComponentDocument(models.Model):
-
-    DOCUMENT_TYPE_CHOICES = [
-        ("DATASHEET", "Datasheet"),
-        ("DRAWING", "Drawing"),
-        ("MANUAL", "Manual"),
-        ("CERTIFICATE", "Certificate"),
-        ("IMAGE", "Image"),
-        ("OTHER", "Other"),
-    ]
-
-    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="component_documents")
-    component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="documents")
-    document_name = models.CharField(max_length=255)
-    document_type = models.CharField(max_length=20,choices=DOCUMENT_TYPE_CHOICES,default="OTHER")
-    file = models.FileField(upload_to="components/documents/")
-    version = models.CharField(max_length=20,blank=True,null=True)
-    description = models.TextField(blank=True,null=True)
-    is_active = models.BooleanField(default=True)
-    uploaded_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "component_documents"
-        ordering = ["-uploaded_at"]
-
-        indexes = [
-            models.Index(fields=["company"]),
-            models.Index(fields=["component"]),
-            models.Index(fields=["document_type"]),
-        ]
-
-    def __str__(self):
-        return f"{self.component.component_name} - {self.document_name}"

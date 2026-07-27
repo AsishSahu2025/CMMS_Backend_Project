@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **Components** module is a core part of the CMMS Backend responsible for managing product components, their categories, and associated documents. It enables organizations to organize components, maintain technical specifications, upload related documents, and efficiently manage the complete component inventory through REST APIs.
+The **Components** module is a core part of the CMMS Backend responsible for managing product components and their categories. It enables organizations to organize components, maintain technical specifications, and efficiently manage the complete component inventory through REST APIs.
 
 The module is developed using **Django** and **Django REST Framework** following RESTful API principles and includes complete CRUD operations, validations, pagination, searching, filtering, ordering, and Django Admin integration.
 
@@ -12,10 +12,8 @@ The module is developed using **Django** and **Django REST Framework** following
 
 - Component Category Management
 - Component Management
-- Component Document Management
 - Automatic Category Code Generation
 - Automatic Component Code Generation
-- File Upload Support
 - Model-Level Validations
 - Serializer-Level Validations
 - Duplicate Entry Prevention
@@ -48,15 +46,15 @@ Stores different categories of components.
 
 ### Fields
 
-| Field       | Type       | Description                  |
-| ----------- | ---------- | ---------------------------- |
-| company     | ForeignKey | Company                      |
-| name        | CharField  | Category Name                |
-| code        | CharField  | Auto Generated Category Code |
-| description | TextField  | Description                  |
-| is_active   | Boolean    | Active Status                |
-| created_at  | DateTime   | Created Timestamp            |
-| updated_at  | DateTime   | Updated Timestamp            |
+| Field | Type | Description |
+|--------|------|-------------|
+| company | ForeignKey | Company |
+| name | CharField | Category Name |
+| code | CharField | Auto Generated Category Code |
+| description | TextField | Description |
+| is_active | Boolean | Active Status |
+| created_at | DateTime | Created Timestamp |
+| updated_at | DateTime | Updated Timestamp |
 
 ### Auto Generated Code
 
@@ -77,25 +75,25 @@ Stores product components.
 
 ### Fields
 
-| Field              | Type            |
-| ------------------ | --------------- |
-| company            | ForeignKey      |
-| product            | ForeignKey      |
-| category           | ForeignKey      |
-| component_name     | CharField       |
-| component_code     | Auto Generated  |
-| component_type     | Choice          |
-| description        | TextField       |
-| target_spec_rating | CharField       |
-| manufacturer       | CharField       |
-| part_number        | CharField       |
-| quantity           | PositiveInteger |
-| priority           | Choice          |
-| status             | Choice          |
-| remarks            | TextField       |
-| is_active          | Boolean         |
-| created_at         | DateTime        |
-| updated_at         | DateTime        |
+| Field | Type |
+|--------|------|
+| company | ForeignKey |
+| product | ForeignKey |
+| category | ForeignKey |
+| component_name | CharField |
+| component_code | Auto Generated |
+| component_type | Choice |
+| description | TextField |
+| target_spec_rating | CharField |
+| manufacturer | CharField |
+| part_number | CharField |
+| quantity | PositiveInteger |
+| priority | Choice |
+| status | Choice |
+| remarks | TextField |
+| is_active | Boolean |
+| created_at | DateTime |
+| updated_at | DateTime |
 
 ### Component Types
 
@@ -137,42 +135,6 @@ MECH003
 
 ---
 
-## 3. ComponentDocument
-
-Stores all documents related to a component.
-
-### Fields
-
-| Field         | Type       |
-| ------------- | ---------- |
-| company       | ForeignKey |
-| component     | ForeignKey |
-| document_name | CharField  |
-| document_type | Choice     |
-| file          | FileField  |
-| version       | CharField  |
-| description   | TextField  |
-| is_active     | Boolean    |
-| uploaded_at   | DateTime   |
-| updated_at    | DateTime   |
-
-### Supported Document Types
-
-- Datasheet
-- Drawing
-- Manual
-- Certificate
-- Image
-- Other
-
-### Upload Location
-
-```
-media/components/documents/
-```
-
----
-
 # Database Relationships
 
 ```
@@ -185,9 +147,6 @@ Product      ComponentCategory
    └──────┬───────┘
           │
       Component
-          │
-          │
- ComponentDocument
 ```
 
 ---
@@ -196,37 +155,25 @@ Product      ComponentCategory
 
 ## Component Categories
 
-| Method | Endpoint                            |
-| ------ | ----------------------------------- |
-| POST   | `/components/category/create/`      |
-| GET    | `/components/category/list/`        |
-| GET    | `/components/category/<id>/`        |
-| PUT    | `/components/category/update/<id>/` |
+| Method | Endpoint |
+|--------|----------|
+| POST | `/components/category/create/` |
+| GET | `/components/category/list/` |
+| GET | `/components/category/<id>/` |
+| PUT | `/components/category/update/<id>/` |
 | DELETE | `/components/category/delete/<id>/` |
 
 ---
 
 ## Components
 
-| Method | Endpoint                   |
-| ------ | -------------------------- |
-| POST   | `/components/create/`      |
-| GET    | `/components/list/`        |
-| GET    | `/components/<id>/`        |
-| PUT    | `/components/update/<id>/` |
+| Method | Endpoint |
+|--------|----------|
+| POST | `/components/create/` |
+| GET | `/components/list/` |
+| GET | `/components/<id>/` |
+| PUT | `/components/update/<id>/` |
 | DELETE | `/components/delete/<id>/` |
-
----
-
-## Component Documents
-
-| Method | Endpoint                            |
-| ------ | ----------------------------------- |
-| POST   | `/components/document/create/`      |
-| GET    | `/components/document/list/`        |
-| GET    | `/components/document/<id>/`        |
-| PUT    | `/components/document/update/<id>/` |
-| DELETE | `/components/document/delete/<id>/` |
 
 ---
 
@@ -263,7 +210,7 @@ Search is available for all list APIs.
 GET /components/category/list/?search=electronic
 ```
 
-Search Fields
+### Search Fields
 
 - name
 - code
@@ -277,27 +224,13 @@ Search Fields
 GET /components/list/?search=sensor
 ```
 
-Search Fields
+### Search Fields
 
 - component_name
 - component_code
 - manufacturer
 - part_number
 - remarks
-
----
-
-## Component Document
-
-```
-GET /components/document/list/?search=datasheet
-```
-
-Search Fields
-
-- document_name
-- version
-- description
 
 ---
 
@@ -333,18 +266,6 @@ GET /components/list/?is_active=true
 
 ---
 
-## Component Documents
-
-```
-GET /components/document/list/?component=3
-
-GET /components/document/list/?document_type=DATASHEET
-
-GET /components/document/list/?company=1
-```
-
----
-
 # Ordering
 
 ## Component
@@ -375,14 +296,6 @@ GET /components/category/list/?ordering=name
 
 ---
 
-## Component Document
-
-```
-GET /components/document/list/?ordering=-uploaded_at
-```
-
----
-
 # Model Validations
 
 ## Component Category
@@ -401,15 +314,6 @@ GET /components/document/list/?ordering=-uploaded_at
 - Component code is generated automatically.
 - Component name must be unique within the selected Product and Category.
 - Quantity must be greater than zero.
-
----
-
-## Component Document
-
-- Component is mandatory.
-- Company is mandatory.
-- File upload is mandatory.
-- Only one document of the same type is allowed for a component.
 
 ---
 
@@ -446,14 +350,14 @@ Ensures duplicate component names cannot exist for the same Product and Category
 
 Indexes have been created on frequently searched fields.
 
-### Component Category
+## Component Category
 
 - company
 - name
 - code
 - is_active
 
-### Component
+## Component
 
 - company
 - product
@@ -464,12 +368,6 @@ Indexes have been created on frequently searched fields.
 - priority
 - status
 
-### Component Document
-
-- company
-- component
-- document_type
-
 ---
 
 # Django Admin Features
@@ -479,28 +377,7 @@ Indexes have been created on frequently searched fields.
 - Ordering
 - Read-only Fields
 - Fieldsets
-- File Upload Support
 - Related Object Navigation
-
----
-
-# File Upload
-
-Supported formats include
-
-- PDF
-- DOC
-- DOCX
-- XLS
-- XLSX
-- JPG
-- PNG
-
-Storage Location
-
-```
-media/components/documents/
-```
 
 ---
 
@@ -509,14 +386,11 @@ media/components/documents/
 - Soft Delete
 - Audit Logs
 - Component Versioning
-- Document Versioning
 - Bulk Import using Excel
 - Bulk Export
-- Component Image Gallery
 - QR Code Generation
 - Barcode Generation
 - Approval Workflow
-- Download APIs
 - Role-Based Permissions
 - Activity History
 

@@ -1,6 +1,7 @@
 from pathlib import Path
-from decouple import config
+import os
 from datetime import timedelta
+from decouple import config
 
 # ================= BASE DIR =================
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -31,6 +32,7 @@ INSTALLED_APPS = [
     'organizations',
     'products',
     'components',
+    'documents',
     'bom',
 ]
 
@@ -76,9 +78,9 @@ WSGI_APPLICATION = 'cmms.wsgi.application'
 DATABASES = {
      "default": {
          "ENGINE": "django.db.backends.postgresql",
-         "NAME": config('DB_NAME', default='cmms'),
-         "USER": config('DB_USER', default='asish'),
-         "PASSWORD": config('DB_PASSWORD', default='1234567890'),
+         "NAME": config('DB_NAME', default='cmms_db'),
+         "USER": config('DB_USER', default='postgres'),
+         "PASSWORD": config('DB_PASSWORD', default='postgres123'),
          "HOST": config('DB_HOST', default='localhost'),
          "PORT": config('DB_PORT', default='5432'),
      }
@@ -121,31 +123,17 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
-# ================= CORS =================
+# ================= CORS =================#
 CORS_ALLOW_ALL_ORIGINS = True
 
 
 # ================= REST FRAMEWORK =================
-REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': (
-        'organizations.authentication.CustomJWTAuthentication',
-    ),
-}
-
-#--------------------- JWT SETTINGS ----------------------
-
-SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=50),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
-    "AUTH_HEADER_TYPES": ("Bearer",),
-    "USER_ID_FIELD": "id",
-    "USER_ID_CLAIM": "user_id",
-}
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'organizations.authentication.CustomJWTAuthentication',
     ),
+
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 10,
 
@@ -155,3 +143,14 @@ REST_FRAMEWORK = {
         "rest_framework.filters.OrderingFilter",
     ],
 }
+
+#--------------------- JWT SETTINGS ----------------------
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=5),
+    "AUTH_HEADER_TYPES": ("Bearer",),
+    "USER_ID_FIELD": "id",
+    "USER_ID_CLAIM": "user_id",
+}
+

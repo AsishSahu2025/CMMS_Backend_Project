@@ -1,3 +1,6 @@
+from requests import Response
+from rest_framework import generics, status
+
 from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
@@ -198,3 +201,17 @@ class BOMItemDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
         return BOMItem.objects.filter(
             bom__company=self.request.user
         )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        component_name = instance.component_name
+    
+        self.perform_destroy(instance)
+    
+        return Response(
+            {
+                "success": True,
+                "message": f"Component '{component_name}' deleted successfully."
+            },
+            status=status.HTTP_200_OK
+        )   

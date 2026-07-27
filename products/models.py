@@ -45,7 +45,7 @@ class StatusChoices(models.TextChoices):
 
 
 class ProductStatusChoices(models.TextChoices):
-    PROTOTYPE = "PROTOTYPE", "Prototype"
+    PROTOTYPE = "IN DESIGN", "In Design"
     LAB_TESTING = "LAB TESTING", "Lab Testing"
     MAINTENANCE = "MAINTENANCE", "Maintenance"
 
@@ -65,7 +65,7 @@ class Product(models.Model):
     design_owner = models.CharField(max_length=50, blank=True)
     start_date = models.DateField(blank=True, null=True)
     target_date = models.DateField(blank=True, null=True)
-    status = models.CharField(max_length=20, choices=ProductStatusChoices.choices, default=StatusChoices.IN_DEVELOPMENT)
+    status = models.CharField(max_length=20, choices=StatusChoices.choices, default=StatusChoices.IN_DEVELOPMENT)
     product_status = models.CharField(max_length=20, choices=ProductStatusChoices.choices)
     model_number = models.CharField(max_length=50, blank=True)
     part_number = models.CharField(max_length=50, blank=True)

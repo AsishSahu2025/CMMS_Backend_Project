@@ -54,7 +54,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = "__all__"
-        read_only_fields = ["product_uid","company","created_at","updated_at"]
+        read_only_fields = ["product_uid","company","status","created_at","updated_at"]
 
     def validate(self, attrs):
         start_date = attrs.get("start_date",self.instance.start_date)
@@ -62,6 +62,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 
         if start_date and target_date and target_date < start_date:
             raise serializers.ValidationError({"message":"Target date must be greater than or equal to the start date."})
+
         
         return attrs
     

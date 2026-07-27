@@ -26,7 +26,19 @@ class ProductAddAPIView(generics.CreateAPIView):
         product_uid = generate_product_uid(company)
         serializer.save(company=company, product_uid=product_uid, status=StatusChoices.IN_DEVELOPMENT)
 
-        
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product created successfully.",
+                "data": serializer.data
+            },
+            status=status.HTTP_201_CREATED
+        )
         
         
         

@@ -8,7 +8,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = "__all__"
-        read_only_fields = ["product_uid","company","status"]
+        read_only_fields = ["product_uid","company","status","created_at","updated_at"]
 
     def validate(self, attrs):
         start_date = attrs.get("start_date")

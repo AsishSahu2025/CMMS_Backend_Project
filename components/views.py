@@ -197,7 +197,6 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
     filterset_fields = (
         "product",
         "category",
-        "component_type",
         "priority",
         "status",
         "is_active",
@@ -205,14 +204,12 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
 
     search_fields = (
         "component_name",
-        "component_code",
         "responsible_engineer",
         "remarks",
     )
 
     ordering_fields = (
         "component_name",
-        "component_code",
         "priority",
         "status",
         "target_completion",
@@ -220,7 +217,7 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
     )
 
     ordering = ("component_name",)
-
+ 
     def get_queryset(self):
         return Component.objects.filter(
             company=self.request.user

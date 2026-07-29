@@ -44,11 +44,17 @@ class ComponentCategorySerializer(serializers.ModelSerializer):
 #                   COMPONENT SERIALIZER
 # ==============================================================
 class ComponentSerializer(serializers.ModelSerializer):
-
+    category = serializers.CharField(source="category.name", read_only=True)
     class Meta:
         model = Component
         fields = "__all__"
-        read_only_fields = ["company", "component_code"]
+        read_only_fields = ["company"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["priority"] = instance.get_priority_display()
+        data["status"] = instance.get_status_display()
+        return data
 
     def validate(self, attrs):
         company = self.instance.company if self.instance else self.context["request"].user

@@ -61,11 +61,6 @@ class ComponentCategory(models.Model):
 # ======================================================
 class Component(models.Model):
 
-    COMPONENT_TYPE_CHOICES = [
-        ("ELECTRONIC", "Electronic"),
-        ("MECHANICAL", "Mechanical"),
-    ]
-
     PRIORITY_CHOICES = [
         ("LOW", "Low"),
         ("MEDIUM", "Medium"),
@@ -74,19 +69,16 @@ class Component(models.Model):
     ]
 
     STATUS_CHOICES = [
-        ("PLANNED", "Planned"),
-        ("IN_DESIGN", "In Design"),
+        ("PLANNING", "Planning"),
+        ("DESIGN", "Design"),
         ("IN_PROGRESS", "In Progress"),
-        ("UNDER_TESTING", "Under Testing"),
-        ("COMPLETED", "Completed"),
+        ("PROTOTYPE_READY", "Prototype Ready"),
     ]
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="components")
     product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="components")
     category = models.ForeignKey("ComponentCategory",on_delete=models.SET_NULL,null=True,blank=True,related_name="components")
     component_name = models.CharField(max_length=255)
-    component_code = models.CharField(max_length=100,unique=True,editable=False)
-    component_type = models.CharField(max_length=20,choices=COMPONENT_TYPE_CHOICES)
     description = models.TextField(blank=True,null=True)
     target_spec_rating = models.CharField(max_length=255,blank=True,null=True)
     responsible_engineer = models.CharField(max_length=255,blank=True,null=True,help_text="Name of the responsible engineer")
@@ -112,12 +104,10 @@ class Component(models.Model):
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["component_name"]),
-            models.Index(fields=["component_code"]),
             models.Index(fields=["product"]),
             models.Index(fields=["category"]),
             models.Index(fields=["status"]),
             models.Index(fields=["priority"]),
-            models.Index(fields=["component_type"]),
             models.Index(fields=["product", "status"]),
             models.Index(fields=["category", "status"]),
             models.Index(fields=["responsible_engineer"]),
@@ -125,34 +115,4 @@ class Component(models.Model):
         ]
 
     def save(self, *args, **kwargs):
-
-        if not self.component_code:
-
-            prefix = (
-                "ELEC"
-                if self.component_type == "ELECTRONIC"
-                else "MECH"
-            )
-
-            last_component = (
-                Component.objects.filter(
-                    component_code__startswith=prefix
-                )
-                .order_by("-id")
-                .first()
-            )
-
-            if last_component:
-                last_number = int(
-                    last_component.component_code.replace(prefix, "")
-                )
-                new_number = last_number + 1
-            else:
-                new_number = 1
-
-            self.component_code = f"{prefix}-{new_number:03d}"
-
-        super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f"{self.component_code} - {self.component_name}"
+        return f"{self.product} - {self.component_name}"

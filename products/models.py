@@ -38,7 +38,6 @@ class TrlChoices(models.TextChoices):
     TRL_8 = "TRL 8", "TRL 8"
     TRL_9 = "TRL 9", "TRL 9"
 
-
 class StatusChoices(models.TextChoices):
     IN_DEVELOPMENT = "IN DEVELOPMENT", "In Development"
     RELEASED = "RELEASED", "Released"

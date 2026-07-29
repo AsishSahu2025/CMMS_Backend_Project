@@ -81,8 +81,6 @@ Stores product components.
 | product | ForeignKey |
 | category | ForeignKey |
 | component_name | CharField |
-| component_code | Auto Generated |
-| component_type | Choice |
 | description | TextField |
 | target_spec_rating | CharField |
 | manufacturer | CharField |
@@ -94,11 +92,6 @@ Stores product components.
 | is_active | Boolean |
 | created_at | DateTime |
 | updated_at | DateTime |
-
-### Component Types
-
-- Electronic
-- Mechanical
 
 ### Priority
 
@@ -227,7 +220,6 @@ GET /components/list/?search=sensor
 ### Search Fields
 
 - component_name
-- component_code
 - manufacturer
 - part_number
 - remarks
@@ -254,8 +246,6 @@ GET /components/list/?company=1
 GET /components/list/?product=5
 
 GET /components/list/?category=2
-
-GET /components/list/?component_type=ELECTRONIC
 
 GET /components/list/?priority=HIGH
 
@@ -363,8 +353,6 @@ Indexes have been created on frequently searched fields.
 - product
 - category
 - component_name
-- component_code
-- component_type
 - priority
 - status
 
@@ -388,9 +376,6 @@ Indexes have been created on frequently searched fields.
 - Component Versioning
 - Bulk Import using Excel
 - Bulk Export
-- QR Code Generation
-- Barcode Generation
-- Approval Workflow
 - Role-Based Permissions
 - Activity History
 

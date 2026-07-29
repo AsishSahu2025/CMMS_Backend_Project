@@ -32,11 +32,8 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
 class ComponentAdmin(admin.ModelAdmin):
     list_display = (
         "company",
-        "component_code",
         "component_name",
         "product",
-        # "category",
-        "component_type",
         "responsible_engineer",
         "target_completion",
         "priority",
@@ -47,7 +44,6 @@ class ComponentAdmin(admin.ModelAdmin):
 
     search_fields = (
         "component_name",
-        "component_code",
         "responsible_engineer",
         "description",
         "remarks",
@@ -56,8 +52,6 @@ class ComponentAdmin(admin.ModelAdmin):
     list_filter = (
         "company",
         "product",
-        # "category",
-        "component_type",
         "priority",
         "status",
         "is_active",
@@ -67,7 +61,6 @@ class ComponentAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "product",
-        # "category",
     )
 
     ordering = (
@@ -75,7 +68,6 @@ class ComponentAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = (
-        "component_code",
         "created_at",
         "updated_at",
     )
@@ -87,10 +79,7 @@ class ComponentAdmin(admin.ModelAdmin):
                 "fields": (
                     "company",
                     "product",
-                    # "category",
                     "component_name",
-                    "component_code",
-                    "component_type",
                     "description",
                 )
             },

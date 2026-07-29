@@ -108,24 +108,6 @@ Stores product components.
 - Under Testing
 - Completed
 
-### Auto Generated Component Codes
-
-Electronic
-
-```
-ELEC001
-ELEC002
-ELEC003
-```
-
-Mechanical
-
-```
-MECH001
-MECH002
-MECH003
-```
-
 ---
 
 # Database Relationships

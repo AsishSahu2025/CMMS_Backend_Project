@@ -5,7 +5,7 @@ from organizations.models import Company
 class ProductCategory(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products_category")
     category_name = models.CharField(max_length=255)
-    description = models.TextField(blank=False)
+    description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -53,7 +53,7 @@ class Product(models.Model):
     product_category= models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
     product_uid = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
-   # description = models.TextField(blank=False)
+    description = models.TextField(blank=True)
     product_serial_num = models.CharField(max_length=255, blank=True)
     product_version = models.CharField(max_length=255, blank=True)
     bom_version = models.CharField(max_length=50, blank=True)

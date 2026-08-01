@@ -17,7 +17,6 @@ class BOM(models.Model):
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="boms")
     product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="boms")
-    bom_code = models.CharField(max_length=50,unique=True,editable=False)
     bom_name = models.CharField(max_length=255)
     version = models.CharField(max_length=20,default="1.0")
     description = models.TextField(blank=True,null=True)
@@ -40,37 +39,12 @@ class BOM(models.Model):
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["product"]),
-            models.Index(fields=["bom_code"]),
             models.Index(fields=["status"]),
             models.Index(fields=["is_active"]),
         ]
 
-    def save(self, *args, **kwargs):
-
-        if not self.bom_code:
-
-            prefix = "BOM"
-
-            last = (
-                BOM.objects.filter(
-                    bom_code__startswith=prefix
-                )
-                .order_by("-id")
-                .first()
-            )
-
-            if last:
-                number = int(last.bom_code.replace(prefix, ""))
-                number += 1
-            else:
-                number = 1
-
-            self.bom_code = f"{prefix}{number:04d}"
-
-        super().save(*args, **kwargs)
-
     def __str__(self):
-        return f"{self.bom_code} - {self.product.product_name}"
+        return f"{self.product.name} - {self.version}"
 
 
 # ==========================================================
@@ -91,16 +65,16 @@ class BOMItem(models.Model):
     ]
     
     bom = models.ForeignKey(BOM,on_delete=models.CASCADE,related_name="items")
-    component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="bom_items")
     sequence = models.PositiveIntegerField(default=1)
+    component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="bom_items")
+    part_name = models.CharField(max_length=255)
     part_number = models.CharField(max_length=100,blank=True,null=True)
     manufacturer = models.CharField(max_length=255,blank=True,null=True)
-    description = models.TextField(blank=True,null=True)
     quantity = models.DecimalField(max_digits=10,decimal_places=2)
     unit = models.CharField(max_length=20,choices=UNIT_CHOICES,default="NOS")
-    unit_cost = models.DecimalField(max_digits=12,decimal_places=2,default=0.00)
+    unit_cost = models.DecimalField(max_digits=12,decimal_places=2,default=0)
     supplier = models.CharField(max_length=255,blank=True,null=True)
-    lead_time = models.CharField(max_length=100,blank=True,null=True,help_text="Example: 2 Weeks")
+    lead_time = models.CharField(max_length=100,blank=True,null=True)
     remarks = models.TextField(blank=True,null=True)
 
     class Meta:
@@ -131,4 +105,4 @@ class BOMItem(models.Model):
         return quantity * unit_cost
 
     def __str__(self):
-        return f"{self.bom.bom_code} - {self.component.component_name}"
+        return f"{self.bom} - {self.component.component_name}"

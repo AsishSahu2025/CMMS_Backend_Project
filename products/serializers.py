@@ -95,6 +95,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = [
+            "id",
             "product_uid",
             "name",
             "product_category",

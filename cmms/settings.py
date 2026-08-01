@@ -12,7 +12,7 @@ SECRET_KEY = config('SECRET_KEY', default='django-insecure-dev-key')
 
 DEBUG = config('DEBUG', default=True, cast=bool)
 
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = ["*",]
 
 # ================= APPLICATION DEFINITION =================
 INSTALLED_APPS = [
@@ -86,12 +86,6 @@ DATABASES = {
      }
  }
 
-# DATABASES = {
-#        "default": {
-#            "ENGINE": "django.db.backends.sqlite3",
-#           "NAME": BASE_DIR / "db.sqlite3",
-#       }
-#   }
 
 # ================= PASSWORD VALIDATION =================
 AUTH_PASSWORD_VALIDATORS = [

@@ -32,7 +32,6 @@ class BOMItemInline(admin.TabularInline):
 class BOMAdmin(admin.ModelAdmin):
 
     list_display = (
-        "bom_code",
         "bom_name",
         "product",
         "company",
@@ -50,7 +49,6 @@ class BOMAdmin(admin.ModelAdmin):
     )
 
     search_fields = (
-        "bom_code",
         "bom_name",
         "product__product_name",
         "version",
@@ -60,7 +58,6 @@ class BOMAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
 
     readonly_fields = (
-        "bom_code",
         "created_at",
         "updated_at",
     )
@@ -101,7 +98,6 @@ class BOMItemAdmin(admin.ModelAdmin):
     )
 
     search_fields = (
-        "bom__bom_code",
         "component__component_name",
         "component__component_code",
         "part_number",

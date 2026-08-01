@@ -171,4 +171,4 @@ class CompanyLogoutView(APIView):
                     "message": "Invalid refresh token."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
-            )
+            ) 

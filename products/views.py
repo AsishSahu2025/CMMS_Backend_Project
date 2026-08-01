@@ -46,6 +46,9 @@ class ProductAddAPIView(generics.CreateAPIView):
             status=status.HTTP_201_CREATED
         )
         
+        
+        
+        
 # ---------------------  Update Product View -----------------
                                                                                                              
 class ProductUpdateView(generics.UpdateAPIView):
@@ -127,18 +130,24 @@ class ProductCategoryAddAPIView(generics.CreateAPIView):
         
         
         
-# --------------------List Product Category View--------------------       
+# --------------------List Product Category View when is_active is True--------------------   
 class ProductCategoryListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ListProductCategorySerializer
+    
 
     def get_queryset(self):
-        return ProductCategory.objects.filter(company=self.request.user)
+        
+        is_active = self.request.query_params.get("is_active", True)
+       
+        queryset = ProductCategory.objects.filter(
+                company=self.request.user,is_active=is_active
+            )
+
+        return queryset
     
     
-    
-    
-    
+
 #  --------------------Delete Product Category View--------------------
 class ProductCategoryDeleteView(generics.DestroyAPIView):
     permission_classes = [IsAuthenticated]
@@ -160,16 +169,21 @@ class ProductCategoryDeleteView(generics.DestroyAPIView):
             },
             status=status.HTTP_200_OK
         )
+        
+        
+        
+ #............Product Category Update View................
+ 
 class ProductCategoryUpdateView(generics.UpdateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = AddProductCategorySerializer
     lookup_field = "id"
-    
+    def perform_update(self, serializer):
+            company = self.request.user
+            serializer.save(company=company) 
     def get_queryset(self):
         return ProductCategory.objects.filter(company=self.request.user)
-    def perform_update(self, serializer):
-        company = self.request.user
-        serializer.save(company=company)    
+        
 
 
 

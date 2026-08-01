@@ -4,7 +4,7 @@ from .models import ProductCategory, Product, SequenceGenerator
 
 @admin.register(ProductCategory)
 class ProductCategoryAdmin(admin.ModelAdmin):
-    list_display = ("id", "category_name", "company",)
+    list_display = ("id", "category_name", "company", "is_active")
     search_fields = ("category_name","company")
     
 @admin.register(Product)

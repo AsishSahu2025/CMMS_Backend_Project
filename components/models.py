@@ -8,8 +8,8 @@ from organizations.models import Company
 # ======================================================
 class ComponentCategory(models.Model):
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="component_categories")
-    name = models.CharField(max_length=100, unique=True)
-    code = models.CharField(max_length=30, unique=True, editable=False)
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=30, editable=False)
     description = models.TextField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -22,14 +22,12 @@ class ComponentCategory(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["company", "name"],
-                name="unique_component_category_per_company"
-            )
-        ]
-        indexes = [
-            models.Index(fields=["company"]),
-            models.Index(fields=["name"]),
-            models.Index(fields=["code"]),
-            models.Index(fields=["is_active"]),
+                name="unique_component_category_per_company",
+            ),
+            models.UniqueConstraint(
+                fields=["company", "code"],
+                name="unique_component_category_code_per_company",
+            ),
         ]
 
     def save(self, *args, **kwargs):
@@ -71,13 +69,13 @@ class Component(models.Model):
     STATUS_CHOICES = [
         ("PLANNING", "Planning"),
         ("DESIGN", "Design"),
-        ("IN_PROGRESS", "In Progress"),
-        ("PROTOTYPE_READY", "Prototype Ready"),
+        ("IN PROGRESS", "In Progress"),
+        ("PROTOTYPE READY", "Prototype Ready"),
     ]
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="components")
     product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="components")
-    category = models.ForeignKey("ComponentCategory",on_delete=models.SET_NULL,null=True,blank=True,related_name="components")
+    category = models.ForeignKey(ComponentCategory,on_delete=models.PROTECT,related_name="components",)
     component_name = models.CharField(max_length=255)
     description = models.TextField(blank=True,null=True)
     target_spec_rating = models.CharField(max_length=255,blank=True,null=True)
@@ -114,5 +112,3 @@ class Component(models.Model):
             models.Index(fields=["target_completion"]),
         ]
 
-    def save(self, *args, **kwargs):
-        return f"{self.product} - {self.component_name}"

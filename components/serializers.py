@@ -6,22 +6,22 @@ from .models import ComponentCategory, Component
 #               COMPONENT CATEGORY SERIALIZER
 # ==============================================================
 class ComponentCategorySerializer(serializers.ModelSerializer):
-    name = serializers.SerializerMethodField()
 
     class Meta:
         model = ComponentCategory
         fields = "__all__"
         read_only_fields = ["company", "code"]
 
-    def get_name(self, obj):
-        return obj.name.replace(" Components", "")
-
     def validate(self, attrs):
-        company = self.instance.company if self.instance else self.context["request"].user
+        company = (
+            self.instance.company
+            if self.instance
+            else self.context["request"].user
+        )
 
         name = attrs.get(
             "name",
-            self.instance.name if self.instance else None
+            self.instance.name if self.instance else None,
         )
 
         queryset = ComponentCategory.objects.filter(
@@ -39,12 +39,19 @@ class ComponentCategorySerializer(serializers.ModelSerializer):
 
         return attrs
 
-
 # ==============================================================
 #                   COMPONENT SERIALIZER
 # ==============================================================
+from rest_framework import serializers
+from .models import Component, ComponentCategory
+
+
 class ComponentSerializer(serializers.ModelSerializer):
-    category = serializers.CharField(source="category.name", read_only=True)
+    company_name = serializers.CharField(source="company.company_name",read_only=True)
+    product_name = serializers.CharField(source="product.name",read_only=True)
+    category = serializers.PrimaryKeyRelatedField(queryset=ComponentCategory.objects.all(),write_only=True)
+    category_name = serializers.CharField(source="category.name",read_only=True)
+
     class Meta:
         model = Component
         fields = "__all__"
@@ -59,19 +66,19 @@ class ComponentSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         company = self.instance.company if self.instance else self.context["request"].user
 
-        component_name = attrs.get(
-            "component_name",
-            self.instance.component_name if self.instance else None,
-        )
-
         product = attrs.get(
             "product",
-            self.instance.product if self.instance else None,
+            self.instance.product if self.instance else None
         )
 
         category = attrs.get(
             "category",
-            self.instance.category if self.instance else None,
+            self.instance.category if self.instance else None
+        )
+
+        component_name = attrs.get(
+            "component_name",
+            self.instance.component_name if self.instance else None
         )
 
         if product and product.company != company:
@@ -84,17 +91,14 @@ class ComponentSerializer(serializers.ModelSerializer):
                 "category": "Invalid component category."
             })
 
-        queryset = Component.objects.filter(
+        if Component.objects.filter(
             company=company,
             product=product,
             category=category,
-            component_name__iexact=component_name,
-        )
-
-        if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
-
-        if queryset.exists():
+            component_name__iexact=component_name
+        ).exclude(
+            pk=self.instance.pk if self.instance else None
+        ).exists():
             raise serializers.ValidationError({
                 "component_name": "A component with this name already exists for this product and category."
             })

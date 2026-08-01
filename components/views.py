@@ -176,7 +176,7 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
         return Response(
             {
                 "success": True,
-                "message": "Document uploaded successfully.",
+                "message": "Component uploaded successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_201_CREATED,

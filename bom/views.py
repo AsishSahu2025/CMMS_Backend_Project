@@ -31,6 +31,7 @@ class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
 
         serializer.save(company=request.user)
+        
 
         return Response(
             {
@@ -40,8 +41,6 @@ class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
             },
             status=status.HTTP_201_CREATED,
         )
-
-
 
 class BOMListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = BOMSerializer
@@ -59,14 +58,12 @@ class BOMListAPIView(BaseAPIView, generics.ListAPIView):
     )
 
     search_fields = (
-        "bom_code",
         "bom_name",
         "description",
         "product__product_name",
     )
 
     ordering_fields = (
-        "bom_code",
         "bom_name",
         "version",
         "created_at",
@@ -142,7 +139,6 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
             status=status.HTTP_200_OK,
         )
 
-
 class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = BOMSerializer
 
@@ -204,7 +200,6 @@ class BOMItemListAPIView(BaseAPIView, generics.ListAPIView):
     )
 
     search_fields = (
-        "bom__bom_code",
         "component__component_name",
         "component__component_code",
         "part_number",

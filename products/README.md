@@ -132,7 +132,7 @@ erDiagram
 | Post |`product/add_product/ `  | create a new product |
 | Get  |`product/all_products/ ` | retrieve all products|
 | Get  |`product/product_detail/<product_uid>/`  | retrieve a specific product |
-| Patch| `product/update_product_category/<id>/` |  update the existing produc |
+| Patch| `product/update_product<id>/` |  update the existing produc |
 | Delete| `product/delete_product_category/<id>/`| Delete the specific product | 
 
 

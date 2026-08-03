@@ -3,6 +3,7 @@ from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .models import Product, ProductCategory, StatusChoices
+from .utils import generate_product_uid
 from .serializers import (
     ProductCreateSerializer,
     ProductDeleteSerializer,
@@ -13,11 +14,7 @@ from .serializers import (
     ProductCategoryDeleteSerializer,
     ListProductCategorySerializer,
 ) 
-import uuid
 
-
-def generate_product_uid(company):
-    return str(uuid.uuid4())
 
 
 # -------------  Add Product View -----------------

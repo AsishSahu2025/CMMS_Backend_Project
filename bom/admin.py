@@ -10,7 +10,6 @@ class BOMItemInline(admin.TabularInline):
     extra = 1
 
     fields = (
-        "sequence",
         "component",
         "part_number",
         "manufacturer",
@@ -32,6 +31,7 @@ class BOMItemInline(admin.TabularInline):
 class BOMAdmin(admin.ModelAdmin):
 
     list_display = (
+        "id",
         "bom_name",
         "product",
         "company",
@@ -52,7 +52,6 @@ class BOMAdmin(admin.ModelAdmin):
         "bom_name",
         "product__product_name",
         "version",
-        "description",
     )
 
     ordering = ("-created_at",)
@@ -77,8 +76,8 @@ class BOMAdmin(admin.ModelAdmin):
 class BOMItemAdmin(admin.ModelAdmin):
 
     list_display = (
+        "id",
         "bom",
-        "sequence",
         "component",
         "part_number",
         "manufacturer",
@@ -107,7 +106,6 @@ class BOMItemAdmin(admin.ModelAdmin):
 
     ordering = (
         "bom",
-        "sequence",
     )
 
     readonly_fields = (
@@ -126,7 +124,6 @@ class BOMItemAdmin(admin.ModelAdmin):
                 "fields": (
                     "bom",
                     "component",
-                    "sequence",
                 )
             },
         ),
@@ -136,7 +133,6 @@ class BOMItemAdmin(admin.ModelAdmin):
                 "fields": (
                     "part_number",
                     "manufacturer",
-                    "description",
                 )
             },
         ),

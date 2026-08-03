@@ -19,7 +19,6 @@ class BOM(models.Model):
     product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="boms")
     bom_name = models.CharField(max_length=255)
     version = models.CharField(max_length=20,default="1.0")
-    description = models.TextField(blank=True,null=True)
     status = models.CharField(max_length=20,choices=STATUS_CHOICES,default="DRAFT")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -65,7 +64,6 @@ class BOMItem(models.Model):
     ]
     
     bom = models.ForeignKey(BOM,on_delete=models.CASCADE,related_name="items")
-    sequence = models.PositiveIntegerField(default=1)
     component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="bom_items")
     part_name = models.CharField(max_length=255)
     part_number = models.CharField(max_length=100,blank=True,null=True)
@@ -81,8 +79,6 @@ class BOMItem(models.Model):
 
         db_table = "bom_items"
 
-        ordering = ["sequence"]
-
         constraints = [
             models.UniqueConstraint(
                 fields=["bom", "component"],
@@ -93,7 +89,6 @@ class BOMItem(models.Model):
         indexes = [
             models.Index(fields=["bom"]),
             models.Index(fields=["component"]),
-            models.Index(fields=["sequence"]),
             models.Index(fields=["manufacturer"]),
             models.Index(fields=["supplier"]),
         ]

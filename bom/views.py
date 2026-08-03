@@ -1,5 +1,5 @@
-from requests import Response
-from rest_framework import generics, status
+from rest_framework.response import Response
+from rest_framework import status
 
 from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
@@ -59,7 +59,6 @@ class BOMListAPIView(BaseAPIView, generics.ListAPIView):
 
     search_fields = (
         "bom_name",
-        "description",
         "product__product_name",
     )
 
@@ -172,17 +171,16 @@ class BOMItemCreateAPIView(BaseAPIView, generics.CreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        serializer.save(company=request.user)
+        serializer.save()
 
         return Response(
             {
                 "success": True,
-                "message": "BOM items created successfully.",
+                "message": "BOM item created successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_201_CREATED,
         )
-
 
 class BOMItemListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = BOMItemSerializer

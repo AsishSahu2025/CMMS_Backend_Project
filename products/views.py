@@ -1,18 +1,21 @@
+
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .models import Product, ProductCategory, StatusChoices
+from .utils import generate_product_uid
 from .serializers import (
-    ListProductCategorySerializer,
     ProductCreateSerializer,
     ProductDeleteSerializer,
     ProductUpdateSerializer,
     ProductListSerializer,
     ProductDetailSerializer,
-    addproductcategoryserializer,
+    AddProductCategorySerializer,
     ProductCategoryDeleteSerializer,
-)
-from .utils import generate_product_uid
+    ListProductCategorySerializer,
+) 
+
+
 
 # -------------  Add Product View -----------------
 
@@ -39,6 +42,9 @@ class ProductAddAPIView(generics.CreateAPIView):
             },
             status=status.HTTP_201_CREATED
         )
+        
+        
+        
         
 # ---------------------  Update Product View -----------------
                                                                                                              
@@ -111,7 +117,7 @@ class ProductDetailView(generics.RetrieveAPIView): # fetch a single product's de
 #--------------------Add Product Category View--------------------  
 class ProductCategoryAddAPIView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated]
-    serializer_class = addproductcategoryserializer
+    serializer_class = AddProductCategorySerializer
 
     def perform_create(self, serializer):
         company = self.request.user
@@ -121,18 +127,24 @@ class ProductCategoryAddAPIView(generics.CreateAPIView):
         
         
         
-# --------------------List Product Category View--------------------       
+# --------------------List Product Category View when is_active is True--------------------   
 class ProductCategoryListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ListProductCategorySerializer
+    
 
     def get_queryset(self):
-        return ProductCategory.objects.filter(company=self.request.user)
+        
+        is_active = self.request.query_params.get("is_active", True)
+       
+        queryset = ProductCategory.objects.filter(
+                company=self.request.user,is_active=is_active
+            )
+
+        return queryset
     
     
-    
-    
-    
+
 #  --------------------Delete Product Category View--------------------
 class ProductCategoryDeleteView(generics.DestroyAPIView):
     permission_classes = [IsAuthenticated]
@@ -154,4 +166,26 @@ class ProductCategoryDeleteView(generics.DestroyAPIView):
             },
             status=status.HTTP_200_OK
         )
+        
+        
+        
+ #............Product Category Update View................
+ 
+class ProductCategoryUpdateView(generics.UpdateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = AddProductCategorySerializer
+    lookup_field = "id"
+    def perform_update(self, serializer):
+            company = self.request.user
+            serializer.save(company=company) 
+    def get_queryset(self):
+        return ProductCategory.objects.filter(company=self.request.user)
+        
+
+
+
+    
+   
+    
+    
     

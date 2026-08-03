@@ -53,6 +53,7 @@ class Product(models.Model):
     product_category= models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
     product_uid = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
     product_serial_num = models.CharField(max_length=255, blank=True)
     product_version = models.CharField(max_length=255, blank=True)
     bom_version = models.CharField(max_length=50, blank=True)

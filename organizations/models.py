@@ -22,3 +22,6 @@ class Company(models.Model):
     @property
     def is_anonymous(self):
         return False
+
+    def __str__(self):
+        return self.company_name

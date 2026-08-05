@@ -7,7 +7,7 @@ from organizations.models import Company
 #           COMPONENT CATEGORY MODEL
 # ======================================================
 class ComponentCategory(models.Model):
-    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="component_categories")
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_categories")
     name = models.CharField(max_length=100)
     code = models.CharField(max_length=30, editable=False)
     description = models.TextField(blank=True, null=True)
@@ -29,6 +29,9 @@ class ComponentCategory(models.Model):
                 name="unique_component_category_code_per_company",
             ),
         ]
+
+    def __str__(self):
+        return self.name
 
     def save(self, *args, **kwargs):
         if not self.code:
@@ -111,4 +114,7 @@ class Component(models.Model):
             models.Index(fields=["responsible_engineer"]),
             models.Index(fields=["target_completion"]),
         ]
+
+    def __str__(self):
+            return self.component_name
 

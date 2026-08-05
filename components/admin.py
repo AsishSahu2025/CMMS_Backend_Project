@@ -33,6 +33,7 @@ class ComponentAdmin(admin.ModelAdmin):
     list_display = (
         "company",
         "component_name",
+        "category",
         "product",
         "responsible_engineer",
         "target_completion",

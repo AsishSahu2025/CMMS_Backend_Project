@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import F, Sum, DecimalField, ExpressionWrapper
 from organizations.models import Company
 from products.models import Product
 from components.models import Component
@@ -42,6 +43,21 @@ class BOM(models.Model):
             models.Index(fields=["is_active"]),
         ]
 
+    @property
+    def total_amount(self):
+        result = self.items.aggregate(
+            total=Sum(
+                ExpressionWrapper(
+                    F("quantity") * F("unit_cost"),
+                    output_field=DecimalField(
+                        max_digits=15,
+                        decimal_places=2,
+                    ),
+                )
+            )
+        )
+        return result["total"] or Decimal("0.00")
+
     def __str__(self):
         return f"{self.product.name} - {self.version}"
 
@@ -74,7 +90,7 @@ class BOMItem(models.Model):
     supplier = models.CharField(max_length=255,blank=True,null=True)
     lead_time = models.CharField(max_length=100,blank=True,null=True)
     remarks = models.TextField(blank=True,null=True)
-
+    
     class Meta:
 
         db_table = "bom_items"

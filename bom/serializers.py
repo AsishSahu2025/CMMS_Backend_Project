@@ -6,13 +6,14 @@ from .models import BOM, BOMItem
 #                       BOM SERIALIZER
 # ==============================================================
 class BOMSerializer(serializers.ModelSerializer):
+    total_amount = serializers.ReadOnlyField()
 
     class Meta:
         model = BOM
         fields = "__all__"
         read_only_fields = [
             "company",
-            "bom_code",
+            "total_amount",
         ]
 
     def validate(self, attrs):
@@ -40,7 +41,6 @@ class BOMSerializer(serializers.ModelSerializer):
             })
 
         return attrs
-
 
 # ==============================================================
 #                    BOM ITEM SERIALIZER

@@ -42,10 +42,6 @@ class ComponentCategorySerializer(serializers.ModelSerializer):
 # ==============================================================
 #                   COMPONENT SERIALIZER
 # ==============================================================
-from rest_framework import serializers
-from .models import Component, ComponentCategory
-
-
 class ComponentSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source="company.company_name",read_only=True)
     product_name = serializers.CharField(source="product.name",read_only=True)

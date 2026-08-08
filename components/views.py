@@ -167,6 +167,7 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 #                                                           COMPONENT
 # ==========================================================================================================================
 
+
 # ===============================================================
 #                   COMPONENT5 CREATE VIEW
 # ===============================================================
@@ -175,37 +176,121 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+
+        # ==========================================================
+        # 1. Validate Component Data
+        # ==========================================================
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        # ==========================================================
+        # 2. Create Component
+        # ==========================================================
+
         component = serializer.save(company=request.user)
+
+        # ==========================================================
+        # 3. BOM Configuration
+        # ==========================================================
+
+        create_bom = request.data.get("create_bom", False)
+        bom_id = request.data.get("bom_id")
 
         bom = None
 
-        create_bom = request.data.get("create_bom", False)
+        # Convert create_bom to boolean
+        create_bom = (
+            str(create_bom).lower() == "true"
+            if isinstance(create_bom, str)
+            else bool(create_bom)
+        )
 
-        if str(create_bom).lower() == "true" or create_bom is True:
+        # ==========================================================
+        # 4. If BOM Operation is Requested
+        # ==========================================================
 
-            bom, created = BOM.objects.get_or_create(
-                company=request.user,
-                product=component.product,
-                version=request.data.get("bom_version", "1.0"),
-                defaults={
-                    "bom_name": request.data.get(
-                        "bom_name", f"{component.product.name} BOM"
-                    ),
-                    "status": "DRAFT",
-                    "is_active": True,
-                },
-            )
+        if create_bom:
+
+            # ------------------------------------------------------
+            # CASE 1:
+            # Add Component to Existing BOM
+            # ------------------------------------------------------
+
+            if bom_id:
+
+                try:
+                    bom = BOM.objects.get(
+                        id=bom_id,
+                        company=request.user,
+                    )
+
+                except BOM.DoesNotExist:
+                    return Response(
+                        {"success": False, "message": "BOM not found."},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+
+                # Make sure BOM product matches Component product
+                if bom.product_id != component.product_id:
+
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                "The selected BOM does not belong "
+                                "to the selected product."
+                            ),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            # ------------------------------------------------------
+            # CASE 2:
+            # Create New BOM / Get BOM By Product + Version
+            # ------------------------------------------------------
+
+            else:
+
+                bom_version = request.data.get("bom_version", "1.0")
+
+                bom_name = request.data.get("bom_name", f"{component.product.name} BOM")
+
+                bom, created = BOM.objects.get_or_create(
+                    company=request.user,
+                    product=component.product,
+                    version=bom_version,
+                    defaults={
+                        "bom_name": bom_name,
+                        "status": "DRAFT",
+                        "is_active": True,
+                    },
+                )
+
+            # ======================================================
+            # 5. Check Duplicate BOM Item
+            # ======================================================
+
+            if BOMItem.objects.filter(bom=bom, component=component).exists():
+
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            "This component already exists " "in the selected BOM."
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # ======================================================
+            # 6. Create BOM Item
+            # ======================================================
 
             BOMItem.objects.create(
                 bom=bom,
                 component=component,
-                part_name=request.data.get(
-                    "part_name",
-                    component.component_name,
-                ),
+                part_name=request.data.get("part_name", component.component_name),
                 part_number=request.data.get("part_number"),
                 manufacturer=request.data.get("manufacturer"),
                 quantity=request.data.get("quantity", 1),
@@ -216,11 +301,21 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
                 remarks=request.data.get("remarks"),
             )
 
+        # ==========================================================
+        # 7. Prepare Response
+        # ==========================================================
+
         response_data = serializer.data
 
         if bom:
+
             response_data["bom_id"] = bom.id
             response_data["bom_name"] = bom.bom_name
+            response_data["bom_version"] = bom.version
+
+        # ==========================================================
+        # 8. Final Response
+        # ==========================================================
 
         return Response(
             {

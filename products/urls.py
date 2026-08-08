@@ -12,7 +12,6 @@ from .views import (
     ProductCategoryListView,
     ProductCategoryDeleteView,
     ProductCategoryUpdateView,
-    
 )
 
 urlpatterns = [

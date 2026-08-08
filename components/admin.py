@@ -5,6 +5,7 @@ from .models import ComponentCategory, Component
 @admin.register(ComponentCategory)
 class ComponentCategoryAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "company",
         "name",
         "code",

@@ -1,15 +1,11 @@
 from django.contrib import admin
-from .models import BOM, BOMItem
+from .models import BOM
 
-
-# ============================================================
-#                    BOM ITEM INLINE
-# ============================================================
-class BOMItemInline(admin.TabularInline):
-    model = BOMItem
-    extra = 1
-
-    fields = (
+@admin.register(BOM)
+class BOMAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "bom_name",
         "component",
         "part_number",
         "manufacturer",
@@ -17,148 +13,29 @@ class BOMItemInline(admin.TabularInline):
         "unit",
         "unit_cost",
         "supplier",
-        "lead_time",
-        "remarks",
-    )
-
-    autocomplete_fields = ("component",)
-
-
-# ============================================================
-#                         BOM ADMIN
-# ============================================================
-@admin.register(BOM)
-class BOMAdmin(admin.ModelAdmin):
-
-    list_display = (
-        "id",
-        "bom_name",
-        "product",
-        "company",
-        "version",
-        "status",
         "is_active",
         "created_at",
     )
-
     list_filter = (
-        "status",
         "is_active",
-        "company",
-        "created_at",
+        "unit",
+        "manufacturer",
+        "supplier",
     )
-
     search_fields = (
         "bom_name",
-        "product__product_name",
-        "version",
+        "component__component_name",
+        "part_number",
+        "manufacturer",
+        "supplier",
     )
-
-    ordering = ("-created_at",)
-
+    autocomplete_fields = (
+        "component",
+    )
     readonly_fields = (
         "created_at",
         "updated_at",
     )
-
-    autocomplete_fields = (
-        "company",
-        "product",
-    )
-
-    inlines = [BOMItemInline]
-
-
-# ============================================================
-#                      BOM ITEM ADMIN
-# ============================================================
-@admin.register(BOMItem)
-class BOMItemAdmin(admin.ModelAdmin):
-
-    list_display = (
-        "id",
-        "bom",
-        "component",
-        "part_number",
-        "manufacturer",
-        "quantity",
-        "unit",
-        "unit_cost",
-        "get_total_cost",
-        "supplier",
-        "lead_time",
-    )
-
-    list_filter = (
-        "unit",
-        "manufacturer",
-        "supplier",
-        "bom__company",
-    )
-
-    search_fields = (
-        "component__component_name",
-        "component__component_code",
-        "part_number",
-        "manufacturer",
-        "supplier",
-    )
-
     ordering = (
-        "bom",
+        "bom_name",
     )
-
-    readonly_fields = (
-        "get_total_cost",
-    )
-
-    autocomplete_fields = (
-        "bom",
-        "component",
-    )
-
-    fieldsets = (
-        (
-            "BOM Information",
-            {
-                "fields": (
-                    "bom",
-                    "component",
-                )
-            },
-        ),
-        (
-            "Part Information",
-            {
-                "fields": (
-                    "part_number",
-                    "manufacturer",
-                )
-            },
-        ),
-        (
-            "Quantity & Cost",
-            {
-                "fields": (
-                    "quantity",
-                    "unit",
-                    "unit_cost",
-                    "get_total_cost",
-                )
-            },
-        ),
-        (
-            "Procurement",
-            {
-                "fields": (
-                    "supplier",
-                    "lead_time",
-                    "remarks",
-                )
-            },
-        ),
-    )
-
-    @admin.display(description="Total Cost")
-    def get_total_cost(self, obj):
-        return obj.total_cost

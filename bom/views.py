@@ -1,24 +1,18 @@
-from django.http import HttpResponse, response
-from rest_framework.response import Response
-from rest_framework import status
+from io import BytesIO
 
-from rest_framework import generics, filters
+from django.db import transaction
+from django.http import HttpResponse
+from reportlab.platypus import SimpleDocTemplate
+from rest_framework import generics
+from rest_framework.views import APIView, Response
 from rest_framework.permissions import IsAuthenticated
-from django_filters.rest_framework import DjangoFilterBackend
 
+from bom.serializers import BOMSerializer
 from organizations.authentication import CustomJWTAuthentication
-from .models import BOM, BOMItem
-from .serializers import BOMSerializer, BOMItemSerializer
-
-from reportlab.lib import colors
-from reportlab.lib.units import inch
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
-from reportlab.lib.styles import getSampleStyleSheet
-
-from rest_framework.views import APIView
+from .models import BOM
 
 # ===============================================================
-#                   BASE AUTHENTICATED VIEW
+# BASE API VIEW
 # ===============================================================
 
 
@@ -28,147 +22,151 @@ class BaseAPIView:
 
 
 # ===============================================================
-#                             BOM
+# BOM CREATE API
 # ===============================================================
 
 
 class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = BOMSerializer
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
+
         serializer = self.get_serializer(data=request.data)
+
         serializer.is_valid(raise_exception=True)
 
-        serializer.save(company=request.user)
+        component = serializer.validated_data["component"]
+
+        # -------------------------------------------------------
+        # Check component belongs to logged-in company
+        # -------------------------------------------------------
+
+        if component.company_id != request.user.id:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "You cannot create BOM for this component.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # -------------------------------------------------------
+        # Check BOM already exists for component
+        # -------------------------------------------------------
+
+        if BOM.objects.filter(component=component).exists():
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "BOM already exists for this component.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # -------------------------------------------------------
+        # Create BOM
+        # -------------------------------------------------------
+
+        bom = serializer.save(company=request.user)
 
         return Response(
             {
                 "success": True,
                 "message": "BOM created successfully.",
-                "data": serializer.data,
+                "data": BOMSerializer(bom).data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
 # ===============================================================
-#                            BOM LIST
+# BOM LIST API
 # ===============================================================
 
 
 class BOMListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = BOMSerializer
 
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
-
-    filterset_fields = (
-        "product",
-        "status",
-        "is_active",
-    )
-
-    search_fields = (
-        "bom_name",
-        "product__name",
-    )
-
-    ordering_fields = (
-        "bom_name",
-        "version",
-        "created_at",
-    )
-
-    ordering = ("-created_at",)
-
     def get_queryset(self):
+
         queryset = BOM.objects.filter(company=self.request.user).select_related(
-            "company",
-            "product",
+            "component",
+            "component__product",
+            "component__category",
         )
 
-        # Product-wise BOM filtering
+        # -------------------------------------------------------
+        # Filter by Product
+        #
+        # GET /api/bom/?product=8
+        # -------------------------------------------------------
+
         product_id = self.request.query_params.get("product")
 
         if product_id:
-            queryset = queryset.filter(product_id=product_id)
+            queryset = queryset.filter(component__product_id=product_id)
+
+        # -------------------------------------------------------
+        # Filter by Category
+        #
+        # GET /api/bom/?category=6
+        # -------------------------------------------------------
+
+        category_id = self.request.query_params.get("category")
+
+        if category_id:
+            queryset = queryset.filter(component__category_id=category_id)
+
+        # -------------------------------------------------------
+        # Filter by Product + Category
+        #
+        # GET /api/bom/?product=8&category=6
+        # -------------------------------------------------------
 
         return queryset
 
-    def list(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(self.get_queryset())
-        serializer = self.get_serializer(queryset, many=True)
-        product_id = request.query_params.get("product")
-
-        if product_id:
-            message = "BOM list retrieved successfully for the selected product."
-        else:
-            message = "BOM list retrieved successfully."
-
-        return Response(
-            {
-                "success": True,
-                "message": message,
-                "product_id": product_id,
-                "count": queryset.count(),
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
 
 # ===============================================================
-#                           BOM RETRIEVE
+# BOM RETRIEVE API
 # ===============================================================
+
+
 class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
     serializer_class = BOMSerializer
 
     def get_queryset(self):
-        return (
-            BOM.objects.filter(company=self.request.user)
-            .select_related(
-                "company",
-                "product",
-            )
-            .prefetch_related(
-                "items__component",
-                "items__component__category",
-            )
-        )
 
-    def retrieve(self, request, *args, **kwargs):
-
-        instance = self.get_object()
-
-        serializer = self.get_serializer(instance)
-
-        return Response(
-            {
-                "success": True,
-                "message": "BOM details retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
+        return BOM.objects.filter(company=self.request.user).select_related(
+            "component",
+            "component__product",
+            "component__category",
         )
 
 
 # ===============================================================
-#                           BOM UPDATE
+# BOM UPDATE API
 # ===============================================================
+
+
 class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = BOMSerializer
 
     def get_queryset(self):
+
         return BOM.objects.filter(company=self.request.user).select_related(
-            "company",
-            "product",
+            "component",
+            "component__product",
+            "component__category",
         )
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
+
         partial = kwargs.pop("partial", False)
+
         instance = self.get_object()
 
         serializer = self.get_serializer(
@@ -178,286 +176,339 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
         serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
+
+        # -------------------------------------------------------
+        # Get component
+        # -------------------------------------------------------
+
+        component = serializer.validated_data.get(
+            "component",
+            instance.component,
+        )
+
+        # -------------------------------------------------------
+        # Check component belongs to company
+        # -------------------------------------------------------
+
+        if component.company_id != request.user.id:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("You cannot assign this component " "to the BOM."),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # -------------------------------------------------------
+        # Check another BOM already exists
+        # -------------------------------------------------------
+
+        if BOM.objects.filter(component=component).exclude(id=instance.id).exists():
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("This component already has a BOM."),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # -------------------------------------------------------
+        # Update BOM
+        # -------------------------------------------------------
+
+        bom = serializer.save()
 
         return Response(
             {
                 "success": True,
                 "message": "BOM updated successfully.",
-                "data": serializer.data,
+                "data": BOMSerializer(bom).data,
             },
             status=status.HTTP_200_OK,
         )
 
 
 # ===============================================================
-#                           BOM DELETE
+# BOM DELETE API
 # ===============================================================
+
+
 class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = BOMSerializer
 
     def get_queryset(self):
+
         return BOM.objects.filter(company=self.request.user)
 
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
+
         instance = self.get_object()
-        bom_name = instance.bom_name
 
-        self.perform_destroy(instance)
-
-        return Response(
-            {"success": True, "message": f"BOM '{bom_name}' deleted successfully."},
-            status=status.HTTP_200_OK,
-        )
-
-
-# =================================================================================================================
-#                                                   BOM ITEMS
-# =================================================================================================================
-
-
-class BOMItemCreateAPIView(BaseAPIView, generics.CreateAPIView):
-    serializer_class = BOMItemSerializer
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        serializer.save()
+        instance.delete()
 
         return Response(
             {
                 "success": True,
-                "message": "BOM item created successfully.",
-                "data": serializer.data,
+                "message": "BOM deleted successfully.",
             },
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_200_OK,
         )
 
 
 # ===============================================================
-#                           BOM ITEM LIST
+#                       BOM DOWNLOAD API
 # ===============================================================
-class BOMItemListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = BOMItemSerializer
-
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
-
-    filterset_fields = (
-        "bom",
-        "component",
-        "unit",
-    )
-
-    search_fields = (
-        "component__component_name",
-        "component__component_code",
-        "part_number",
-        "manufacturer",
-        "supplier",
-        "remarks",
-    )
-
-    ordering_fields = (
-        "sequence",
-        "quantity",
-        "unit_cost",
-    )
-
-    ordering = ("sequence",)
-
-    def get_queryset(self):
-        return BOMItem.objects.filter(bom__company=self.request.user).select_related(
-            "bom",
-            "component",
-            "bom__product",
-        )
-
-
-# ==================================================================
-#                          BOM ITEM RETRIEVE
-# ==================================================================
-class BOMItemRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = BOMItemSerializer
-
-    def get_queryset(self):
-        return BOMItem.objects.filter(bom__company=self.request.user).select_related(
-            "bom",
-            "component",
-            "bom__product",
-        )
-
-    def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
-        serializer = self.get_serializer(instance)
-
-        return Response(
-            {
-                "success": True,
-                "message": "BOM items retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# ==============================================================
-#                          BOM ITEM UPDATE
-# ==============================================================
-class BOMItemUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = BOMItemSerializer
-
-    def get_queryset(self):
-        return BOMItem.objects.filter(bom__company=self.request.user).select_related(
-            "bom",
-            "component",
-            "bom__product",
-        )
-
-    def update(self, request, *args, **kwargs):
-        partial = kwargs.pop("partial", False)
-        instance = self.get_object()
-
-        serializer = self.get_serializer(
-            instance,
-            data=request.data,
-            partial=partial,
-        )
-
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-
-        return Response(
-            {
-                "success": True,
-                "message": "BOM items updated successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# ==============================================================
-#                          BOM ITEM DELETE
-# ==============================================================
-class BOMItemDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = BOMItemSerializer
-
-    def get_queryset(self):
-        return BOMItem.objects.filter(bom__company=self.request.user)
-
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        bom_item_name = instance.bom_item_name
-
-        self.perform_destroy(instance)
-
-        return Response(
-            {
-                "success": True,
-                "message": f"BOM '{bom_item_name}' deleted successfully.",
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# =============================================================
-#                          BOM DOWNLOAD PDF
-# =============================================================
 class BOMDownloadPDFAPIView(APIView):
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
 
+        # ======================================================
+        # 1. Get BOM
+        # ======================================================
+
         try:
-            bom = BOM.objects.prefetch_related("items__component").get(
-                pk=pk, company=request.user
+            bom = BOM.objects.select_related(
+                "component",
+                "component__product",
+                "component__category",
+            ).get(
+                id=pk,
+                company=request.user,
             )
+
         except BOM.DoesNotExist:
-            return Response("BOM not found.", status=404)
+            return Response(
+                {
+                    "success": False,
+                    "message": "BOM not found.",
+                },
+                status=404,
+            )
 
-        response = HttpResponse(content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="{bom.bom_name}.pdf"'
+        # ======================================================
+        # 2. Create PDF Buffer
+        # ======================================================
 
-        document = SimpleDocTemplate(response)
-        styles = getSampleStyleSheet()
+        buffer = BytesIO()
+
+        doc = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            rightMargin=15 * mm,
+            leftMargin=15 * mm,
+            topMargin=15 * mm,
+            bottomMargin=15 * mm,
+        )
 
         elements = []
 
-        elements.append(Paragraph("<b>BILL OF MATERIALS</b>", styles["Title"]))
-        elements.append(
-            Paragraph(f"<b>Product:</b> {bom.product.name}", styles["Normal"])
-        )
-        elements.append(Paragraph(f"<b>BOM Name:</b> {bom.bom_name}", styles["Normal"]))
-        elements.append(Paragraph(f"<b>Version:</b> {bom.version}", styles["Normal"]))
-        elements.append(Paragraph(f"<b>Status:</b> {bom.status}", styles["Normal"]))
-        elements.append(Paragraph("<br/>", styles["Normal"]))
+        # ======================================================
+        # 3. Styles
+        # ======================================================
 
-        data = [
+        styles = getSampleStyleSheet()
+
+        title_style = ParagraphStyle(
+            "BOMTitle",
+            parent=styles["Title"],
+            alignment=TA_CENTER,
+            fontSize=18,
+            spaceAfter=15,
+        )
+
+        heading_style = ParagraphStyle(
+            "Heading",
+            parent=styles["Heading2"],
+            fontSize=12,
+            spaceBefore=10,
+            spaceAfter=8,
+        )
+
+        normal_style = ParagraphStyle(
+            "NormalCustom",
+            parent=styles["Normal"],
+            fontSize=9,
+        )
+
+        # ======================================================
+        # 4. Title
+        # ======================================================
+
+        elements.append(
+            Paragraph(
+                "BILL OF MATERIALS",
+                title_style,
+            )
+        )
+
+        elements.append(
+            Paragraph(
+                f"<b>{bom.bom_name}</b>",
+                heading_style,
+            )
+        )
+
+        elements.append(Spacer(1, 5))
+
+        # ======================================================
+        # 5. BOM Information
+        # ======================================================
+
+        bom_data = [
+            ["BOM Name", bom.bom_name],
             [
-                "Sl",
                 "Component",
-                "Part No",
+                bom.component.component_name,
+            ],
+            [
+                "Product",
+                bom.component.product.name,
+            ],
+            [
+                "Category",
+                bom.component.category.name,
+            ],
+            [
+                "Part Number",
+                bom.part_number or "-",
+            ],
+            [
                 "Manufacturer",
-                "Qty",
+                bom.manufacturer or "-",
+            ],
+            [
+                "Quantity",
+                str(bom.quantity),
+            ],
+            [
                 "Unit",
+                bom.get_unit_display(),
+            ],
+            [
                 "Unit Cost",
-                "Total",
-            ]
+                f"{bom.unit_cost:.2f}",
+            ],
+            [
+                "Total Cost",
+                f"{bom.total_cost:.2f}",
+            ],
+            [
+                "Supplier",
+                bom.supplier or "-",
+            ],
+            [
+                "Lead Time",
+                bom.lead_time or "-",
+            ],
+            [
+                "Remarks",
+                bom.remarks or "-",
+            ],
+            [
+                "Status",
+                "Active" if bom.is_active else "Inactive",
+            ],
         ]
 
-        for index, item in enumerate(bom.items.all(), start=1):
-            data.append(
-                [
-                    index,
-                    item.component.component_name,
-                    item.part_number or "",
-                    item.manufacturer or "",
-                    item.quantity,
-                    item.unit,
-                    item.unit_cost,
-                    item.total_cost,
-                ]
-            )
-
-        data.append(
-            [
-                "",
-                "",
-                "",
-                "",
-                "",
-                "",
-                "Grand Total",
-                bom.total_amount,
-            ]
+        table = Table(
+            bom_data,
+            colWidths=[45 * mm, 125 * mm],
         )
-
-        table = Table(data)
 
         table.setStyle(
             TableStyle(
                 [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0d6efd")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("GRID", (0, 0), (-1, -1), 1, colors.grey),
-                    ("BACKGROUND", (0, 1), (-1, -2), colors.beige),
-                    ("BACKGROUND", (-2, -1), (-1, -1), colors.lightgrey),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTNAME", (-2, -1), (-1, -1), "Helvetica-Bold"),
-                    ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                    ("BOTTOMPADDING", (0, 0), (-1, 0), 10),
+                    (
+                        "BACKGROUND",
+                        (0, 0),
+                        (0, -1),
+                        colors.HexColor("#E5EAF0"),
+                    ),
+                    (
+                        "FONTNAME",
+                        (0, 0),
+                        (0, -1),
+                        "Helvetica-Bold",
+                    ),
+                    (
+                        "FONTNAME",
+                        (1, 0),
+                        (1, -1),
+                        "Helvetica",
+                    ),
+                    (
+                        "FONTSIZE",
+                        (0, 0),
+                        (-1, -1),
+                        9,
+                    ),
+                    (
+                        "GRID",
+                        (0, 0),
+                        (-1, -1),
+                        0.5,
+                        colors.grey,
+                    ),
+                    (
+                        "VALIGN",
+                        (0, 0),
+                        (-1, -1),
+                        "TOP",
+                    ),
+                    (
+                        "LEFTPADDING",
+                        (0, 0),
+                        (-1, -1),
+                        6,
+                    ),
+                    (
+                        "RIGHTPADDING",
+                        (0, 0),
+                        (-1, -1),
+                        6,
+                    ),
+                    (
+                        "TOPPADDING",
+                        (0, 0),
+                        (-1, -1),
+                        6,
+                    ),
+                    (
+                        "BOTTOMPADDING",
+                        (0, 0),
+                        (-1, -1),
+                        6,
+                    ),
                 ]
             )
         )
 
         elements.append(table)
 
-        document.build(elements)
+        # ======================================================
+        # 6. Build PDF
+        # ======================================================
+
+        doc.build(elements)
+
+        # ======================================================
+        # 7. Return PDF Response
+        # ======================================================
+
+        buffer.seek(0)
+
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type="application/pdf",
+        )
+
+        filename = f"{bom.bom_name.replace(' ', '_')}.pdf"
+
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
 
         return response

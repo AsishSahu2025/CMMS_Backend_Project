@@ -1,11 +1,9 @@
+from decimal import Decimal
+from django.core.exceptions import ValidationError
 from django.db import models
-from django.utils import timezone
-from products.models import Product
 from organizations.models import Company
+from products.models import Product
 
-# ======================================================
-#           COMPONENT CATEGORY MODEL
-# ======================================================
 class ComponentCategory(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_categories")
     name = models.CharField(max_length=100)
@@ -18,11 +16,9 @@ class ComponentCategory(models.Model):
     class Meta:
         db_table = "component_categories"
         ordering = ["name"]
-
         constraints = [
             models.UniqueConstraint(
-                fields=["company", "name"],
-                name="unique_component_category_per_company",
+                fields=["company", "name"], name="unique_component_category_per_company"
             ),
             models.UniqueConstraint(
                 fields=["company", "code"],
@@ -36,32 +32,23 @@ class ComponentCategory(models.Model):
     def save(self, *args, **kwargs):
         if not self.code:
             prefix = self.name.upper().replace(" ", "")[:4]
-
             last_category = (
                 ComponentCategory.objects.filter(
-                    company=self.company,
-                    code__startswith=prefix,
+                    company=self.company, code__startswith=prefix
                 )
                 .order_by("-id")
                 .first()
             )
-
             if last_category:
                 last_number = int(last_category.code.split("-")[-1])
                 new_number = last_number + 1
             else:
                 new_number = 1
-
             self.code = f"{prefix}-{new_number:03d}"
-
         super().save(*args, **kwargs)
-    
-    
-# ======================================================
-#                  COMPONENT MODEL
-# ======================================================
-class Component(models.Model):
 
+
+class Component(models.Model):
     PRIORITY_CHOICES = [
         ("LOW", "Low"),
         ("MEDIUM", "Medium"),
@@ -76,17 +63,16 @@ class Component(models.Model):
         ("PROTOTYPE READY", "Prototype Ready"),
     ]
 
-    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="components")
-    product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="components")
-    category = models.ForeignKey(ComponentCategory,on_delete=models.PROTECT,related_name="components",)
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="components")
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="components")
+    category = models.ForeignKey(ComponentCategory, on_delete=models.PROTECT, related_name="components")
     component_name = models.CharField(max_length=255)
-    description = models.TextField(blank=True,null=True)
-    target_spec_rating = models.CharField(max_length=255,blank=True,null=True)
-    responsible_engineer = models.CharField(max_length=255,blank=True,null=True,help_text="Name of the responsible engineer")
-    priority = models.CharField(max_length=20,choices=PRIORITY_CHOICES,default="MEDIUM")
-    status = models.CharField(max_length=30,choices=STATUS_CHOICES,default="PLANNED")
-    target_completion = models.DateField(null=True,blank=True)
-    remarks = models.TextField(blank=True,null=True)
+    description = models.TextField(blank=True, null=True)
+    target_spec_rating = models.CharField(max_length=255, blank=True, null=True)
+    responsible_engineer = models.CharField(max_length=255, blank=True, null=True)
+    priority = models.CharField(max_length=20, choices=PRIORITY_CHOICES, default="MEDIUM")
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default="PLANNING")
+    target_completion = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -94,19 +80,17 @@ class Component(models.Model):
     class Meta:
         db_table = "components"
         ordering = ["component_name"]
-
         constraints = [
             models.UniqueConstraint(
                 fields=["product", "category", "component_name"],
-                name="unique_component_per_product_category"
+                name="unique_component_per_product_category",
             )
         ]
-
         indexes = [
             models.Index(fields=["company"]),
-            models.Index(fields=["component_name"]),
             models.Index(fields=["product"]),
             models.Index(fields=["category"]),
+            models.Index(fields=["component_name"]),
             models.Index(fields=["status"]),
             models.Index(fields=["priority"]),
             models.Index(fields=["product", "status"]),
@@ -116,5 +100,23 @@ class Component(models.Model):
         ]
 
     def __str__(self):
-            return self.component_name
+        return self.component_name
 
+    def clean(self):
+        if self.product and self.company_id:
+            if self.product.company_id != self.company_id:
+                raise ValidationError(
+                    {"product": "Product must belong to the selected company."}
+                )
+
+        if self.category and self.company_id:
+            if self.category.company_id != self.company_id:
+                raise ValidationError(
+                    {
+                        "category": "Component category must belong to the selected company."
+                    }
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)

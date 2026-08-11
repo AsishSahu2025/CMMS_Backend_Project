@@ -48,7 +48,6 @@ class ComponentAdmin(admin.ModelAdmin):
         "component_name",
         "responsible_engineer",
         "description",
-        "remarks",
     )
 
     list_filter = (
@@ -109,7 +108,6 @@ class ComponentAdmin(admin.ModelAdmin):
             "Additional Information",
             {
                 "fields": (
-                    "remarks",
                     "is_active",
                 )
             },

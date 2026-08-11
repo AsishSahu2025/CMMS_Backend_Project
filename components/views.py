@@ -3,6 +3,7 @@ from rest_framework import status
 from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
+from django.db import transaction
 
 from organizations.authentication import CustomJWTAuthentication
 
@@ -10,29 +11,30 @@ from .models import (
     ComponentCategory,
     Component,
 )
+
 from .serializers import (
     ComponentCategorySerializer,
     ComponentSerializer,
 )
 
-from django.db import transaction
-from bom.models import BOM, BOMItem
-
+from bom.models import BOM
+from bom.serializers import BOMSerializer
 
 # ===============================================================
-#                       BASE API VIEW
+# BASE API VIEW
 # ===============================================================
+
+
 class BaseAPIView:
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
 
-# =========================================================================================================================
-#                                                     COMPONENT CATEGORY
-# =========================================================================================================================
 # ===============================================================
-#                       COMPONENT CATEGORY CREATE
+# COMPONENT CATEGORY
 # ===============================================================
+
+
 class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -45,16 +47,13 @@ class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
         return Response(
             {
                 "success": True,
-                "message": "Component category cretaed successfully.",
+                "message": "Component category created successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
-# ===============================================================
-#                       COMPONENT CATEGORY LIST
-# ===============================================================
 class ComponentCategoryListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -84,9 +83,6 @@ class ComponentCategoryListAPIView(BaseAPIView, generics.ListAPIView):
         return ComponentCategory.objects.filter(company=self.request.user)
 
 
-# ===================================================================
-#                    COMPONENT CATEGORY RETRIVE VIEW
-# ===================================================================
 class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -107,9 +103,6 @@ class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
         )
 
 
-# ================================================================
-#                   COMPONENTS CATEGORY UPDATE VIEW
-# ================================================================
 class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -118,6 +111,7 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
+
         instance = self.get_object()
 
         serializer = self.get_serializer(
@@ -127,6 +121,7 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
         serializer.is_valid(raise_exception=True)
+
         self.perform_update(serializer)
 
         return Response(
@@ -139,9 +134,6 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
 
-# =================================================================
-#                  COMPONENT CATEGORY DELETE VIEW
-# =================================================================
 class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = ComponentCategorySerializer
 
@@ -150,186 +142,111 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        component_category_name = instance.component_category_name
+
+        category_name = getattr(
+            instance,
+            "name",
+            str(instance),
+        )
 
         self.perform_destroy(instance)
 
         return Response(
             {
                 "success": True,
-                "message": f"Component category '{component_category_name}' deleted successfully.",
+                "message": (
+                    f"Component category '{category_name}' " "deleted successfully."
+                ),
             },
             status=status.HTTP_200_OK,
         )
 
 
-# ==========================================================================================================================
-#                                                           COMPONENT
-# ==========================================================================================================================
+# ===============================================================
+# COMPONENT CREATE
+# ===============================================================
 
 
-# ===============================================================
-#                   COMPONENT5 CREATE VIEW
-# ===============================================================
 class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
     serializer_class = ComponentSerializer
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
 
-        # ==========================================================
-        # 1. Validate Component Data
-        # ==========================================================
+        # =======================================================
+        # 1. Validate Component
+        # =======================================================
 
         serializer = self.get_serializer(data=request.data)
+
         serializer.is_valid(raise_exception=True)
 
-        # ==========================================================
+        # =======================================================
         # 2. Create Component
-        # ==========================================================
+        # =======================================================
 
         component = serializer.save(company=request.user)
 
-        # ==========================================================
-        # 3. BOM Configuration
-        # ==========================================================
+        # =======================================================
+        # 3. Create BOM Automatically
+        # =======================================================
 
-        create_bom = request.data.get("create_bom", False)
-        bom_id = request.data.get("bom_id")
+        bom_name = request.data.get("bom_name", f"{component.component_name} BOM")
 
-        bom = None
-
-        # Convert create_bom to boolean
-        create_bom = (
-            str(create_bom).lower() == "true"
-            if isinstance(create_bom, str)
-            else bool(create_bom)
+        bom = BOM.objects.create(
+            company=request.user,
+            component=component,
+            bom_name=bom_name,
+            part_number=request.data.get("part_number"),
+            manufacturer=request.data.get("manufacturer"),
+            quantity=request.data.get("quantity", 1),
+            unit=request.data.get("unit", "NOS"),
+            unit_cost=request.data.get("unit_cost", 0),
+            supplier=request.data.get("supplier"),
+            lead_time=request.data.get("lead_time"),
+            remarks=request.data.get("remarks"),
+            is_active=True,
         )
 
-        # ==========================================================
-        # 4. If BOM Operation is Requested
-        # ==========================================================
-
-        if create_bom:
-
-            # ------------------------------------------------------
-            # CASE 1:
-            # Add Component to Existing BOM
-            # ------------------------------------------------------
-
-            if bom_id:
-
-                try:
-                    bom = BOM.objects.get(
-                        id=bom_id,
-                        company=request.user,
-                    )
-
-                except BOM.DoesNotExist:
-                    return Response(
-                        {"success": False, "message": "BOM not found."},
-                        status=status.HTTP_404_NOT_FOUND,
-                    )
-
-                # Make sure BOM product matches Component product
-                if bom.product_id != component.product_id:
-
-                    return Response(
-                        {
-                            "success": False,
-                            "message": (
-                                "The selected BOM does not belong "
-                                "to the selected product."
-                            ),
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
-            # ------------------------------------------------------
-            # CASE 2:
-            # Create New BOM / Get BOM By Product + Version
-            # ------------------------------------------------------
-
-            else:
-
-                bom_version = request.data.get("bom_version", "1.0")
-
-                bom_name = request.data.get("bom_name", f"{component.product.name} BOM")
-
-                bom, created = BOM.objects.get_or_create(
-                    company=request.user,
-                    product=component.product,
-                    version=bom_version,
-                    defaults={
-                        "bom_name": bom_name,
-                        "status": "DRAFT",
-                        "is_active": True,
-                    },
-                )
-
-            # ======================================================
-            # 5. Check Duplicate BOM Item
-            # ======================================================
-
-            if BOMItem.objects.filter(bom=bom, component=component).exists():
-
-                return Response(
-                    {
-                        "success": False,
-                        "message": (
-                            "This component already exists " "in the selected BOM."
-                        ),
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # ======================================================
-            # 6. Create BOM Item
-            # ======================================================
-
-            BOMItem.objects.create(
-                bom=bom,
-                component=component,
-                part_name=request.data.get("part_name", component.component_name),
-                part_number=request.data.get("part_number"),
-                manufacturer=request.data.get("manufacturer"),
-                quantity=request.data.get("quantity", 1),
-                unit=request.data.get("unit", "NOS"),
-                unit_cost=request.data.get("unit_cost", 0),
-                supplier=request.data.get("supplier"),
-                lead_time=request.data.get("lead_time"),
-                remarks=request.data.get("remarks"),
-            )
-
-        # ==========================================================
-        # 7. Prepare Response
-        # ==========================================================
+        # =======================================================
+        # 4. Prepare Response
+        # =======================================================
 
         response_data = serializer.data
 
-        if bom:
+        response_data["bom"] = {
+            "id": bom.id,
+            "bom_name": bom.bom_name,
+            "part_number": bom.part_number,
+            "manufacturer": bom.manufacturer,
+            "quantity": bom.quantity,
+            "unit": bom.unit,
+            "unit_cost": bom.unit_cost,
+            "supplier": bom.supplier,
+            "lead_time": bom.lead_time,
+            "remarks": bom.remarks,
+            "is_active": bom.is_active,
+        }
 
-            response_data["bom_id"] = bom.id
-            response_data["bom_name"] = bom.bom_name
-            response_data["bom_version"] = bom.version
-
-        # ==========================================================
-        # 8. Final Response
-        # ==========================================================
+        # =======================================================
+        # 5. Final Response
+        # =======================================================
 
         return Response(
             {
                 "success": True,
-                "message": "Component created successfully.",
+                "message": ("Component and BOM created successfully."),
                 "data": response_data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
-# ===========================================================
-#                  COMPONENTS LIST VIEW
-# ===========================================================
+# ===============================================================
+# COMPONENT LIST
+# ===============================================================
+
+
 class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
     serializer_class = ComponentSerializer
 
@@ -350,7 +267,7 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
     search_fields = (
         "component_name",
         "responsible_engineer",
-        "remarks",
+        "description",
     )
 
     ordering_fields = (
@@ -371,9 +288,11 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
         )
 
 
-# ===================================================================
-#                    COMPONENT RETRIVE VIEW
-# ===================================================================
+# ===============================================================
+# COMPONENT RETRIEVE
+# ===============================================================
+
+
 class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
     serializer_class = ComponentSerializer
 
@@ -386,6 +305,7 @@ class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
+
         serializer = self.get_serializer(instance)
 
         return Response(
@@ -398,9 +318,11 @@ class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
         )
 
 
-# ================================================================
-#                   COMPONENTS UPDATE VIEW
-# ================================================================
+# ===============================================================
+# COMPONENT UPDATE
+# ===============================================================
+
+
 class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = ComponentSerializer
 
@@ -413,6 +335,7 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
+
         instance = self.get_object()
 
         serializer = self.get_serializer(
@@ -422,6 +345,7 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
         serializer.is_valid(raise_exception=True)
+
         self.perform_update(serializer)
 
         return Response(
@@ -434,9 +358,11 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
 
-# =================================================================
-#                   COMPONENT DELETE VIEW
-# =================================================================
+# ===============================================================
+# COMPONENT DELETE
+# ===============================================================
+
+
 class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = ComponentSerializer
 
@@ -445,6 +371,7 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
+
         component_name = instance.component_name
 
         self.perform_destroy(instance)
@@ -452,7 +379,144 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
         return Response(
             {
                 "success": True,
-                "message": f"Component '{component_name}' deleted successfully.",
+                "message": (f"Component '{component_name}' " "deleted successfully."),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# BOM LIST
+# ===============================================================
+
+
+class BOMListAPIView(BaseAPIView, generics.ListAPIView):
+    serializer_class = BOMSerializer
+
+    filter_backends = (
+        DjangoFilterBackend,
+        filters.SearchFilter,
+        filters.OrderingFilter,
+    )
+
+    filterset_fields = (
+        "component",
+        "is_active",
+    )
+
+    search_fields = (
+        "bom_name",
+        "part_number",
+        "manufacturer",
+        "supplier",
+    )
+
+    ordering_fields = (
+        "bom_name",
+        "quantity",
+        "unit_cost",
+        "created_at",
+    )
+
+    ordering = ("bom_name",)
+
+    def get_queryset(self):
+        return BOM.objects.filter(company=self.request.user).select_related(
+            "company",
+            "component",
+        )
+
+
+# ===============================================================
+# BOM RETRIEVE
+# ===============================================================
+
+
+class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
+    serializer_class = BOMSerializer
+
+    def get_queryset(self):
+        return BOM.objects.filter(company=self.request.user).select_related(
+            "company",
+            "component",
+        )
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+
+        serializer = self.get_serializer(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# BOM UPDATE
+# ===============================================================
+
+
+class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
+    serializer_class = BOMSerializer
+
+    def get_queryset(self):
+        return BOM.objects.filter(company=self.request.user).select_related(
+            "company",
+            "component",
+        )
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+
+        instance = self.get_object()
+
+        serializer = self.get_serializer(
+            instance,
+            data=request.data,
+            partial=partial,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        self.perform_update(serializer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# BOM DELETE
+# ===============================================================
+
+
+class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
+    serializer_class = BOMSerializer
+
+    def get_queryset(self):
+        return BOM.objects.filter(company=self.request.user)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+
+        bom_name = instance.bom_name
+
+        self.perform_destroy(instance)
+
+        return Response(
+            {
+                "success": True,
+                "message": (f"BOM '{bom_name}' " "deleted successfully."),
             },
             status=status.HTTP_200_OK,
         )

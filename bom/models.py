@@ -1,72 +1,10 @@
+from decimal import Decimal
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Sum, DecimalField, ExpressionWrapper
 from organizations.models import Company
-from products.models import Product
-from components.models import Component
-from decimal import Decimal
 
-# ==========================================================
-#                  BOM (Bill Of Materials)
-# ==========================================================
 class BOM(models.Model):
-
-    STATUS_CHOICES = [
-        ("DRAFT", "Draft"),
-        ("ACTIVE", "Active"),
-        ("INACTIVE", "Inactive"),
-    ]
-
-    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="boms")
-    product = models.ForeignKey(Product,on_delete=models.CASCADE,related_name="boms")
-    bom_name = models.CharField(max_length=255)
-    version = models.CharField(max_length=20,default="1.0")
-    status = models.CharField(max_length=20,choices=STATUS_CHOICES,default="DRAFT")
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "boms"
-        ordering = ["bom_name"]
-
-        constraints = [
-            models.UniqueConstraint(
-                fields=["product", "version"],
-                name="unique_bom_version_per_product"
-            )
-        ]
-
-        indexes = [
-            models.Index(fields=["company"]),
-            models.Index(fields=["product"]),
-            models.Index(fields=["status"]),
-            models.Index(fields=["is_active"]),
-        ]
-
-    @property
-    def total_amount(self):
-        result = self.items.aggregate(
-            total=Sum(
-                ExpressionWrapper(
-                    F("quantity") * F("unit_cost"),
-                    output_field=DecimalField(
-                        max_digits=15,
-                        decimal_places=2,
-                    ),
-                )
-            )
-        )
-        return result["total"] or Decimal("0.00")
-
-    def __str__(self):
-        return f"{self.product.name} - {self.version}"
-
-
-# ==========================================================
-#                    BOM ITEM
-# ==========================================================
-class BOMItem(models.Model):
-
     UNIT_CHOICES = [
         ("NOS", "Nos"),
         ("PCS", "Pieces"),
@@ -78,35 +16,38 @@ class BOMItem(models.Model):
         ("GM", "Gram"),
         ("LTR", "Liter"),
     ]
-    
-    bom = models.ForeignKey(BOM,on_delete=models.CASCADE,related_name="items")
-    component = models.ForeignKey(Component,on_delete=models.CASCADE,related_name="bom_items")
-    part_name = models.CharField(max_length=255)
-    part_number = models.CharField(max_length=100,blank=True,null=True)
-    manufacturer = models.CharField(max_length=255,blank=True,null=True)
-    quantity = models.DecimalField(max_digits=10,decimal_places=2)
-    unit = models.CharField(max_length=20,choices=UNIT_CHOICES,default="NOS")
-    unit_cost = models.DecimalField(max_digits=12,decimal_places=2,default=0)
-    supplier = models.CharField(max_length=255,blank=True,null=True)
-    lead_time = models.CharField(max_length=100,blank=True,null=True)
-    remarks = models.TextField(blank=True,null=True)
-    
+
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="boms"
+    )
+    component = models.OneToOneField(
+        "components.Component",
+        on_delete=models.CASCADE,
+        related_name="bom"
+    )
+    bom_name = models.CharField(max_length=255)
+    part_number = models.CharField(max_length=100, blank=True, null=True)
+    manufacturer = models.CharField(max_length=255, blank=True, null=True)
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    unit = models.CharField(max_length=20, choices=UNIT_CHOICES, default="NOS")
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    supplier = models.CharField(max_length=255, blank=True, null=True)
+    lead_time = models.CharField(max_length=100, blank=True, null=True)
+    remarks = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
     class Meta:
-
-        db_table = "bom_items"
-
-        constraints = [
-            models.UniqueConstraint(
-                fields=["bom", "component"],
-                name="unique_component_per_bom"
-            )
-        ]
-
+        db_table = "boms"
+        ordering = ["bom_name"]
         indexes = [
-            models.Index(fields=["bom"]),
+            models.Index(fields=["company"]),
             models.Index(fields=["component"]),
-            models.Index(fields=["manufacturer"]),
-            models.Index(fields=["supplier"]),
+            models.Index(fields=["bom_name"]),
+            models.Index(fields=["is_active"]),
         ]
 
     @property
@@ -115,5 +56,21 @@ class BOMItem(models.Model):
         unit_cost = self.unit_cost or Decimal("0.00")
         return quantity * unit_cost
 
+    def clean(self):
+        if self.component_id:
+            if self.company_id != self.component.company_id:
+                raise ValidationError({
+                    "component": "Component and BOM must belong to the same company."
+                })
+
+        if self.quantity <= 0:
+            raise ValidationError({
+                "quantity": "Quantity must be greater than zero."
+            })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.bom} - {self.component.component_name}"
+        return f"{self.bom_name} - {self.component.component_name}"

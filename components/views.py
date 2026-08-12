@@ -289,7 +289,7 @@ class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
 
 
 # ===============================================================
-# COMPONENT RETRIEVE
+#                       COMPONENT RETRIEVE
 # ===============================================================
 
 
@@ -319,7 +319,7 @@ class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 
 
 # ===============================================================
-# COMPONENT UPDATE
+#                       COMPONENT UPDATE
 # ===============================================================
 
 
@@ -359,7 +359,7 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
 
 # ===============================================================
-# COMPONENT DELETE
+#                       COMPONENT DELETE
 # ===============================================================
 
 
@@ -386,7 +386,7 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
 
 # ===============================================================
-# BOM LIST
+#                       BOM LIST
 # ===============================================================
 
 
@@ -428,7 +428,7 @@ class BOMListAPIView(BaseAPIView, generics.ListAPIView):
 
 
 # ===============================================================
-# BOM RETRIEVE
+#                       BOM RETRIEVE
 # ===============================================================
 
 
@@ -457,7 +457,7 @@ class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 
 
 # ===============================================================
-# BOM UPDATE
+#                       BOM UPDATE
 # ===============================================================
 
 
@@ -496,7 +496,7 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
 
 # ===============================================================
-# BOM DELETE
+#                       BOM DELETE
 # ===============================================================
 
 

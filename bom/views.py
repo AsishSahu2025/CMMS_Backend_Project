@@ -2,10 +2,27 @@ from io import BytesIO
 
 from django.db import transaction
 from django.http import HttpResponse
-from reportlab.platypus import SimpleDocTemplate
-from rest_framework import generics
-from rest_framework.views import APIView, Response
+
+from rest_framework import generics, status
+from rest_framework.views import APIView
+from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import (
+    getSampleStyleSheet,
+    ParagraphStyle,
+)
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 from bom.serializers import BOMSerializer
 from organizations.authentication import CustomJWTAuthentication
@@ -151,11 +168,15 @@ class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 # ===============================================================
 
 
+# ===============================================================
+# BOM UPDATE API
+# ===============================================================
+
+
 class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
     serializer_class = BOMSerializer
 
     def get_queryset(self):
-
         return BOM.objects.filter(company=self.request.user).select_related(
             "component",
             "component__product",
@@ -177,46 +198,27 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        # -------------------------------------------------------
-        # Get component
-        # -------------------------------------------------------
-
-        component = serializer.validated_data.get(
-            "component",
-            instance.component,
-        )
-
-        # -------------------------------------------------------
-        # Check component belongs to company
-        # -------------------------------------------------------
+        component = serializer.validated_data.get("component", instance.component)
 
         if component.company_id != request.user.id:
-
             return Response(
                 {
                     "success": False,
-                    "message": ("You cannot assign this component " "to the BOM."),
+                    "message": "You cannot assign this component to the BOM.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # -------------------------------------------------------
-        # Check another BOM already exists
-        # -------------------------------------------------------
-
+        # Check component already has another BOM
         if BOM.objects.filter(component=component).exclude(id=instance.id).exists():
 
             return Response(
                 {
                     "success": False,
-                    "message": ("This component already has a BOM."),
+                    "message": "This component already has a BOM.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        # -------------------------------------------------------
-        # Update BOM
-        # -------------------------------------------------------
 
         bom = serializer.save()
 
@@ -235,11 +237,15 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 # ===============================================================
 
 
+# ===============================================================
+# BOM DELETE API
+# ===============================================================
+
+
 class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = BOMSerializer
 
     def get_queryset(self):
-
         return BOM.objects.filter(company=self.request.user)
 
     @transaction.atomic
@@ -253,7 +259,7 @@ class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
             {
                 "success": True,
                 "message": "BOM deleted successfully.",
-            },
+            }, 
             status=status.HTTP_200_OK,
         )
 

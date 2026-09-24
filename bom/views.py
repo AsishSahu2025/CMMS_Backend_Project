@@ -237,11 +237,6 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 # ===============================================================
 
 
-# ===============================================================
-# BOM DELETE API
-# ===============================================================
-
-
 class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
     serializer_class = BOMSerializer
 
@@ -310,7 +305,7 @@ class BOMDownloadPDFAPIView(APIView):
             topMargin=15 * mm,
             bottomMargin=15 * mm,
         )
-
+ 
         elements = []
 
         # ======================================================

@@ -11,6 +11,7 @@ class CompanyAdmin(admin.ModelAdmin):
         "email",
         "password",
         "phone",
+        "reset_otp",
         "created_at",
         "updated_at",
     )

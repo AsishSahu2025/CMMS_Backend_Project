@@ -1,3 +1,5 @@
+import random
+
 from django.contrib.auth.hashers import check_password
 
 from rest_framework.views import APIView
@@ -11,18 +13,22 @@ from .models import Company
 from .serializers import CompanySerializer
 from .authentication import CustomJWTAuthentication
 
+from django.core.mail import send_mail
+from django.conf import settings
+
 # ==========================================================
 #                           JWT TOKEN
 # ==========================================================
 
-def get_tokens_for_user(user):
 
-    if not user:
-        raise AuthenticationFailed(
-            "Company not found."
-        )
+def get_tokens_for_company(company):
 
-    refresh = RefreshToken.for_user(user)
+    if not company:
+        raise AuthenticationFailed("Company not found.")
+
+    refresh = RefreshToken()
+
+    refresh["company_id"] = company.id
 
     return {
         "refresh": str(refresh),
@@ -34,17 +40,14 @@ def get_tokens_for_user(user):
 #                       COMPANY REGISTER
 # ==========================================================
 
+
 class CompanyRegisterView(APIView):
 
     def post(self, request):
 
-        serializer = CompanySerializer(
-            data=request.data
-        )
+        serializer = CompanySerializer(data=request.data)
 
-        serializer.is_valid(
-            raise_exception=True
-        )
+        serializer.is_valid(raise_exception=True)
 
         serializer.save()
 
@@ -62,6 +65,7 @@ class CompanyRegisterView(APIView):
 #                           LOGIN
 # ==========================================================
 
+
 class CompanyLoginView(APIView):
 
     def post(self, request):
@@ -72,19 +76,13 @@ class CompanyLoginView(APIView):
 
         if (not phone and not email) or (phone and email):
             return Response(
-                {
-                    "success": False,
-                    "message": "Provide either phone or email."
-                },
+                {"success": False, "message": "Provide either phone or email."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not password:
             return Response(
-                {
-                    "success": False,
-                    "message": "Password is required."
-                },
+                {"success": False, "message": "Password is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -95,23 +93,17 @@ class CompanyLoginView(APIView):
 
         if not company:
             return Response(
-                {
-                    "success": False,
-                    "message": "Company not found."
-                },
+                {"success": False, "message": "Company not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
         if company.password != password:
             return Response(
-                {
-                    "success": False,
-                    "message": "Invalid password."
-                },
+                {"success": False, "message": "Invalid password."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        token = get_tokens_for_user(company)
+        token = get_tokens_for_company(company)
 
         return Response(
             {
@@ -122,9 +114,11 @@ class CompanyLoginView(APIView):
             status=status.HTTP_200_OK,
         )
 
+
 # ==========================================================
 #                          PROFILE
 # ==========================================================
+
 
 class CompanyProfileView(APIView):
 
@@ -132,9 +126,7 @@ class CompanyProfileView(APIView):
 
     def get(self, request):
 
-        serializer = CompanySerializer(
-            request.user
-        )
+        serializer = CompanySerializer(request.user)
 
         return Response(
             {
@@ -143,6 +135,7 @@ class CompanyProfileView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 # ===============================================================
 #                           COMPANY LOGOUT
@@ -157,18 +150,130 @@ class CompanyLogoutView(APIView):
             token.blacklist()
 
             return Response(
-                {
-                    "success": True,
-                    "message": "Logout successful."
-                },
+                {"success": True, "message": "Logout successful."},
                 status=status.HTTP_200_OK,
             )
 
         except Exception:
             return Response(
+                {"success": False, "message": "Invalid refresh token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+# ===================================================
+#                   FORGOT PASSWORD
+# ===================================================
+
+
+class ForgotPasswordView(APIView):
+
+    def post(self, request):
+
+        email = request.data.get("email")
+
+        if not email:
+            return Response(
+                {"success": False, "message": "Email is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        company = Company.objects.filter(email=email).first()
+
+        if not company:
+            return Response(
+                {"success": False, "message": "Company not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        otp = str(random.randint(100000, 999999))
+
+        company.reset_otp = otp
+        company.save()
+
+        send_mail(
+            subject="Password Reset OTP",
+            message=f"Your password reset OTP is {otp}.",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[company.email],
+        )
+
+        return Response(
+            {"success": True, "message": "OTP sent successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+# ====================================================
+#                   RESET PASSWORD
+# ====================================================
+
+class ResetPasswordView(APIView):
+
+    def post(self, request):
+
+        email = request.data.get("email")
+        otp = request.data.get("otp")
+        new_password = request.data.get("new_password")
+        confirm_password = request.data.get("confirm_password")
+
+        if not email:
+            return Response(
                 {
                     "success": False,
-                    "message": "Invalid refresh token."
+                    "message": "Email is required.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
-            ) 
+            )
+
+        if not otp:
+            return Response(
+                {
+                    "success": False,
+                    "message": "OTP is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not new_password:
+            return Response(
+                {"success": False, "message": "New Password is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not confirm_password:
+            return Response(
+                {"success": False, "message": "Confirm password is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {"success": False, "message": "Passwords do not match"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        company = Company.objects.filter(email=email).first()
+
+        if not company:
+            return Response(
+                {"success": False, "message": "Company not found"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if company.reset_otp != otp:
+            return Response(
+                {"success": False, "message": "Invalid OTP."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        company.password = new_password
+
+        company.reset_otp = None
+
+        company.save()
+
+        return Response(
+            {"success": True, "message": "Password reset successfully."},
+            status=status.HTTP_200_OK,
+        )

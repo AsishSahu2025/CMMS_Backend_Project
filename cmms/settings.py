@@ -34,6 +34,9 @@ INSTALLED_APPS = [
     'components',
     'documents',
     'bom',
+    'suppliers',
+    'inventory',
+    'warehouses',
 ]
 
 

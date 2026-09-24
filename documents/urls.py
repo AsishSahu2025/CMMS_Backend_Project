@@ -8,13 +8,11 @@ from .views import (
     DocumentDeleteAPIView,
 )
 
+
 urlpatterns = [
-    # ==========================================================
-    #                     DOCUMENT 
-    # ==========================================================
-    path("create/",DocumentCreateAPIView.as_view(),name="document-create",),
-    path("list/",DocumentListAPIView.as_view(),name="document-list",),
-    path("<int:pk>/",DocumentRetrieveAPIView.as_view(),name="document-detail",),
-    path("update/<int:pk>/",DocumentUpdateAPIView.as_view(),name="document-update",),
-    path("delete/<int:pk>/",DocumentDeleteAPIView.as_view(),name="document-delete",),
-    ]
+    path("create/", DocumentCreateAPIView.as_view(), name="document-create"),
+    path("", DocumentListAPIView.as_view(), name="document-list"),
+    path("<int:pk>/", DocumentRetrieveAPIView.as_view(), name="document-retrieve"),
+    path("<int:pk>/update/", DocumentUpdateAPIView.as_view(), name="document-update"),
+    path("<int:pk>/delete/", DocumentDeleteAPIView.as_view(), name="document-delete"),
+]

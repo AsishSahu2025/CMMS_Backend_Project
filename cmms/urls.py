@@ -8,4 +8,7 @@ urlpatterns = [
     path("component/", include("components.urls")),
     path("bom/", include("bom.urls")),
     path("documents/", include("documents.urls")),
+    path('suppliers/', include("suppliers.urls")),
+    path('inventory/', include("inventory.urls")),
+    path('warehouses/', include("warehouses.urls")),
 ]

@@ -1,9 +1,10 @@
-from rest_framework.response import Response
+from django.db import models, transaction
+
 from rest_framework import status
-from rest_framework import generics, filters
 from rest_framework.permissions import IsAuthenticated
-from django_filters.rest_framework import DjangoFilterBackend
-from django.db import transaction
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework.generics import get_object_or_404
 
 from organizations.authentication import CustomJWTAuthentication
 
@@ -25,21 +26,22 @@ from bom.serializers import BOMSerializer
 # ===============================================================
 
 
-class BaseAPIView:
+class BaseAPIView(APIView):
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
 
 # ===============================================================
-# COMPONENT CATEGORY
+#                 COMPONENT CATEGORY CREATE
 # ===============================================================
 
 
-class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
-    serializer_class = ComponentCategorySerializer
+class ComponentCategoryCreateAPIView(BaseAPIView):
 
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+    def post(self, request):
+
+        serializer = ComponentCategorySerializer(data=request.data)
+
         serializer.is_valid(raise_exception=True)
 
         serializer.save(company=request.user)
@@ -54,44 +56,101 @@ class ComponentCategoryCreateAPIView(BaseAPIView, generics.CreateAPIView):
         )
 
 
-class ComponentCategoryListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = ComponentCategorySerializer
-
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
-
-    filterset_fields = ("is_active",)
-
-    search_fields = (
-        "name",
-        "code",
-        "description",
-    )
-
-    ordering_fields = (
-        "name",
-        "code",
-        "created_at",
-    )
-
-    ordering = ("name",)
-
-    def get_queryset(self):
-        return ComponentCategory.objects.filter(company=self.request.user)
+# ===============================================================
+#      COMPONENT CATEGORY LIST    FILTER + SEARCH + ORDERIN
+# ===============================================================
 
 
-class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = ComponentCategorySerializer
+class ComponentCategoryListAPIView(BaseAPIView):
 
-    def get_queryset(self):
-        return ComponentCategory.objects.filter(company=self.request.user)
+    def get(self, request):
 
-    def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
-        serializer = self.get_serializer(instance)
+        queryset = ComponentCategory.objects.filter(company=request.user)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+
+            if is_active.lower() == "true":
+
+                queryset = queryset.filter(is_active=True)
+
+            elif is_active.lower() == "false":
+
+                queryset = queryset.filter(is_active=False)
+
+        search = request.query_params.get("search")
+
+        if search:
+
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        ordering = request.query_params.get("ordering")
+
+        allowed_ordering_fields = [
+            "name",
+            "code",
+            "created_at",
+        ]
+
+        if ordering:
+
+            ordering_fields = ordering.split(",")
+
+            valid_ordering_fields = []
+
+            for field in ordering_fields:
+
+                field_name = field.lstrip("-")
+
+                if field_name in allowed_ordering_fields:
+
+                    valid_ordering_fields.append(field)
+
+            if valid_ordering_fields:
+
+                queryset = queryset.order_by(*valid_ordering_fields)
+
+            else:
+
+                queryset = queryset.order_by("name")
+
+        else:
+
+            queryset = queryset.order_by("name")
+
+        serializer = ComponentCategorySerializer(queryset, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+#                 COMPONENT CATEGORY RETRIEVE
+# ===============================================================
+
+
+class ComponentCategoryRetrieveAPIView(BaseAPIView):
+
+    def get(self, request, pk):
+
+        category = get_object_or_404(
+            ComponentCategory,
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = ComponentCategorySerializer(category)
 
         return Response(
             {
@@ -103,26 +162,29 @@ class ComponentCategoryRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
         )
 
 
-class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = ComponentCategorySerializer
+# ===============================================================
+#                 COMPONENT CATEGORY UPDATE
+# ===============================================================
 
-    def get_queryset(self):
-        return ComponentCategory.objects.filter(company=self.request.user)
 
-    def update(self, request, *args, **kwargs):
-        partial = kwargs.pop("partial", False)
+class ComponentCategoryUpdateAPIView(BaseAPIView):
 
-        instance = self.get_object()
+    def put(self, request, pk):
 
-        serializer = self.get_serializer(
-            instance,
+        category = get_object_or_404(
+            ComponentCategory,
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = ComponentCategorySerializer(
+            category,
             data=request.data,
-            partial=partial,
         )
 
         serializer.is_valid(raise_exception=True)
 
-        self.perform_update(serializer)
+        serializer.save()
 
         return Response(
             {
@@ -134,22 +196,56 @@ class ComponentCategoryUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
         )
 
 
-class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = ComponentCategorySerializer
+    def patch(self, request, pk):
 
-    def get_queryset(self):
-        return ComponentCategory.objects.filter(company=self.request.user)
-
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-
-        category_name = getattr(
-            instance,
-            "name",
-            str(instance),
+        category = get_object_or_404(
+            ComponentCategory,
+            pk=pk,
+            company=request.user,
         )
 
-        self.perform_destroy(instance)
+        serializer = ComponentCategorySerializer(
+            category,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+#                 COMPONENT CATEGORY DELETE
+# ===============================================================
+
+
+class ComponentCategoryDeleteAPIView(BaseAPIView):
+
+    def delete(self, request, pk):
+
+        category = get_object_or_404(
+            ComponentCategory,
+            pk=pk,
+            company=request.user,
+        )
+
+        category_name = getattr(
+            category,
+            "name",
+            str(category),
+        )
+
+        category.delete()
 
         return Response(
             {
@@ -163,33 +259,20 @@ class ComponentCategoryDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
 
 # ===============================================================
-# COMPONENT CREATE
+#         COMPONENT CREATE   COMPONENT + BOM TRANSACTION
 # ===============================================================
 
 
-class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
-    serializer_class = ComponentSerializer
+class ComponentCreateAPIView(BaseAPIView):
 
     @transaction.atomic
-    def create(self, request, *args, **kwargs):
+    def post(self, request):
 
-        # =======================================================
-        # 1. Validate Component
-        # =======================================================
-
-        serializer = self.get_serializer(data=request.data)
+        serializer = ComponentSerializer(data=request.data)
 
         serializer.is_valid(raise_exception=True)
 
-        # =======================================================
-        # 2. Create Component
-        # =======================================================
-
         component = serializer.save(company=request.user)
-
-        # =======================================================
-        # 3. Create BOM Automatically
-        # =======================================================
 
         bom_name = request.data.get("bom_name", f"{component.component_name} BOM")
 
@@ -208,10 +291,6 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
             is_active=True,
         )
 
-        # =======================================================
-        # 4. Prepare Response
-        # =======================================================
-
         response_data = serializer.data
 
         response_data["bom"] = {
@@ -228,14 +307,10 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
             "is_active": bom.is_active,
         }
 
-        # =======================================================
-        # 5. Final Response
-        # =======================================================
-
         return Response(
             {
                 "success": True,
-                "message": ("Component and BOM created successfully."),
+                "message": "Component and BOM created successfully.",
                 "data": response_data,
             },
             status=status.HTTP_201_CREATED,
@@ -243,70 +318,134 @@ class ComponentCreateAPIView(BaseAPIView, generics.CreateAPIView):
 
 
 # ===============================================================
-# COMPONENT LIST
+#        COMPONENT LIST  FILTER + SEARCH + ORDERING
 # ===============================================================
 
 
-class ComponentListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = ComponentSerializer
+class ComponentListAPIView(BaseAPIView):
 
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
+    def get(self, request):
 
-    filterset_fields = (
-        "product",
-        "category",
-        "priority",
-        "status",
-        "is_active",
-    )
-
-    search_fields = (
-        "component_name",
-        "responsible_engineer",
-        "description",
-    )
-
-    ordering_fields = (
-        "component_name",
-        "priority",
-        "status",
-        "target_completion",
-        "created_at",
-    )
-
-    ordering = ("component_name",)
-
-    def get_queryset(self):
-        return Component.objects.filter(company=self.request.user).select_related(
+        queryset = Component.objects.filter(company=request.user).select_related(
             "company",
             "product",
             "category",
         )
 
+        product = request.query_params.get("product")
 
-# ===============================================================
-#                       COMPONENT RETRIEVE
-# ===============================================================
+        if product:
 
+            queryset = queryset.filter(product_id=product)
 
-class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = ComponentSerializer
+        category = request.query_params.get("category")
 
-    def get_queryset(self):
-        return Component.objects.filter(company=self.request.user).select_related(
-            "company",
-            "product",
-            "category",
+        if category:
+
+            queryset = queryset.filter(category_id=category)
+
+        priority = request.query_params.get("priority")
+
+        if priority:
+
+            queryset = queryset.filter(priority__iexact=priority)
+
+        component_status = request.query_params.get("status")
+
+        if component_status:
+
+            queryset = queryset.filter(status__iexact=component_status)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+
+            if is_active.lower() == "true":
+
+                queryset = queryset.filter(is_active=True)
+
+            elif is_active.lower() == "false":
+
+                queryset = queryset.filter(is_active=False)
+
+        search = request.query_params.get("search")
+
+        if search:
+
+            queryset = queryset.filter(
+                models.Q(component_name__icontains=search)
+                | models.Q(responsible_engineer__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        ordering = request.query_params.get("ordering")
+
+        allowed_ordering_fields = [
+            "component_name",
+            "priority",
+            "status",
+            "target_completion",
+            "created_at",
+        ]
+
+        if ordering:
+
+            ordering_fields = ordering.split(",")
+
+            valid_ordering_fields = []
+
+            for field in ordering_fields:
+
+                field_name = field.lstrip("-")
+
+                if field_name in allowed_ordering_fields:
+
+                    valid_ordering_fields.append(field)
+
+            if valid_ordering_fields:
+
+                queryset = queryset.order_by(*valid_ordering_fields)
+
+            else:
+
+                queryset = queryset.order_by("component_name")
+
+        else:
+
+            queryset = queryset.order_by("component_name")
+
+        serializer = ComponentSerializer(queryset, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Components retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
         )
 
-    def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
 
-        serializer = self.get_serializer(instance)
+# ===============================================================
+#                     COMPONENT RETRIEVE
+# ===============================================================
+
+
+class ComponentRetrieveAPIView(BaseAPIView):
+
+    def get(self, request, pk):
+
+        component = get_object_or_404(
+            Component.objects.select_related(
+                "company",
+                "product",
+                "category",
+            ),
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = ComponentSerializer(component)
 
         return Response(
             {
@@ -319,34 +458,63 @@ class ComponentRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 
 
 # ===============================================================
-#                       COMPONENT UPDATE
+#                     COMPONENT UPDATE
 # ===============================================================
 
 
-class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = ComponentSerializer
+class ComponentUpdateAPIView(BaseAPIView):
 
-    def get_queryset(self):
-        return Component.objects.filter(company=self.request.user).select_related(
-            "company",
-            "product",
-            "category",
+    def put(self, request, pk):
+
+        component = get_object_or_404(
+            Component.objects.select_related(
+                "company",
+                "product",
+                "category",
+            ),
+            pk=pk,
+            company=request.user,
         )
 
-    def update(self, request, *args, **kwargs):
-        partial = kwargs.pop("partial", False)
-
-        instance = self.get_object()
-
-        serializer = self.get_serializer(
-            instance,
+        serializer = ComponentSerializer(
+            component,
             data=request.data,
-            partial=partial,
         )
 
         serializer.is_valid(raise_exception=True)
 
-        self.perform_update(serializer)
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+
+        component = get_object_or_404(
+            Component.objects.select_related(
+                "company",
+                "product",
+                "category",
+            ),
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = ComponentSerializer(
+            component,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        serializer.save()
 
         return Response(
             {
@@ -359,22 +527,23 @@ class ComponentUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 
 
 # ===============================================================
-#                       COMPONENT DELETE
+#                     COMPONENT DELETE
 # ===============================================================
 
 
-class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = ComponentSerializer
+class ComponentDeleteAPIView(BaseAPIView):
 
-    def get_queryset(self):
-        return Component.objects.filter(company=self.request.user)
+    def delete(self, request, pk):
 
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
+        component = get_object_or_404(
+            Component,
+            pk=pk,
+            company=request.user,
+        )
 
-        component_name = instance.component_name
+        component_name = component.component_name
 
-        self.perform_destroy(instance)
+        component.delete()
 
         return Response(
             {
@@ -386,44 +555,92 @@ class ComponentDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
 
 
 # ===============================================================
-#                       BOM LIST
+#           BOM LIST     FILTER + SEARCH + ORDERING
 # ===============================================================
 
 
-class BOMListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = BOMSerializer
+class BOMListAPIView(BaseAPIView):
 
-    filter_backends = (
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    )
+    def get(self, request):
 
-    filterset_fields = (
-        "component",
-        "is_active",
-    )
-
-    search_fields = (
-        "bom_name",
-        "part_number",
-        "manufacturer",
-        "supplier",
-    )
-
-    ordering_fields = (
-        "bom_name",
-        "quantity",
-        "unit_cost",
-        "created_at",
-    )
-
-    ordering = ("bom_name",)
-
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user).select_related(
+        queryset = BOM.objects.filter(company=request.user).select_related(
             "company",
             "component",
+        )
+
+        component = request.query_params.get("component")
+
+        if component:
+
+            queryset = queryset.filter(component_id=component)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+
+            if is_active.lower() == "true":
+
+                queryset = queryset.filter(is_active=True)
+
+            elif is_active.lower() == "false":
+
+                queryset = queryset.filter(is_active=False)
+
+        search = request.query_params.get("search")
+
+        if search:
+
+            queryset = queryset.filter(
+                models.Q(bom_name__icontains=search)
+                | models.Q(part_number__icontains=search)
+                | models.Q(manufacturer__icontains=search)
+                | models.Q(supplier__icontains=search)
+            )
+
+        ordering = request.query_params.get("ordering")
+
+        allowed_ordering_fields = [
+            "bom_name",
+            "quantity",
+            "unit_cost",
+            "created_at",
+        ]
+
+        if ordering:
+
+            ordering_fields = ordering.split(",")
+
+            valid_ordering_fields = []
+
+            for field in ordering_fields:
+
+                field_name = field.lstrip("-")
+
+                if field_name in allowed_ordering_fields:
+
+                    valid_ordering_fields.append(field)
+
+            if valid_ordering_fields:
+
+                queryset = queryset.order_by(*valid_ordering_fields)
+
+            else:
+
+                queryset = queryset.order_by("bom_name")
+
+        else:
+
+            queryset = queryset.order_by("bom_name")
+
+        serializer = BOMSerializer(queryset, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOMs retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
         )
 
 
@@ -432,19 +649,20 @@ class BOMListAPIView(BaseAPIView, generics.ListAPIView):
 # ===============================================================
 
 
-class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = BOMSerializer
+class BOMRetrieveAPIView(BaseAPIView):
 
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user).select_related(
-            "company",
-            "component",
+    def get(self, request, pk):
+
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "company",
+                "component",
+            ),
+            pk=pk,
+            company=request.user,
         )
 
-    def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
-
-        serializer = self.get_serializer(instance)
+        serializer = BOMSerializer(bom)
 
         return Response(
             {
@@ -460,30 +678,57 @@ class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
 #                       BOM UPDATE
 # ===============================================================
 
+class BOMUpdateAPIView(BaseAPIView):
 
-class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = BOMSerializer
+    def put(self, request, pk):
 
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user).select_related(
-            "company",
-            "component",
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "company",
+                "component",
+            ),
+            pk=pk,
+            company=request.user,
         )
 
-    def update(self, request, *args, **kwargs):
-        partial = kwargs.pop("partial", False)
-
-        instance = self.get_object()
-
-        serializer = self.get_serializer(
-            instance,
+        serializer = BOMSerializer(
+            bom,
             data=request.data,
-            partial=partial,
         )
 
         serializer.is_valid(raise_exception=True)
 
-        self.perform_update(serializer)
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "company",
+                "component",
+            ),
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = BOMSerializer(
+            bom,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        serializer.save()
 
         return Response(
             {
@@ -500,18 +745,19 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 # ===============================================================
 
 
-class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = BOMSerializer
+class BOMDeleteAPIView(BaseAPIView):
 
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user)
+    def delete(self, request, pk):
 
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
+        bom = get_object_or_404(
+            BOM,
+            pk=pk,
+            company=request.user,
+        )
 
-        bom_name = instance.bom_name
+        bom_name = bom.bom_name
 
-        self.perform_destroy(instance)
+        bom.delete()
 
         return Response(
             {

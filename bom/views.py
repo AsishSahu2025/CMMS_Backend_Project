@@ -3,10 +3,11 @@ from io import BytesIO
 from django.db import transaction
 from django.http import HttpResponse
 
-from rest_framework import generics, status
+from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.generics import get_object_or_404
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -24,16 +25,17 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from bom.serializers import BOMSerializer
 from organizations.authentication import CustomJWTAuthentication
+
 from .models import BOM
+from .serializers import BOMSerializer
 
 # ===============================================================
 # BASE API VIEW
 # ===============================================================
 
 
-class BaseAPIView:
+class BaseAPIView(APIView):
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
@@ -43,24 +45,16 @@ class BaseAPIView:
 # ===============================================================
 
 
-class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
-    serializer_class = BOMSerializer
+class BOMCreateAPIView(BaseAPIView):
 
     @transaction.atomic
-    def create(self, request, *args, **kwargs):
-
-        serializer = self.get_serializer(data=request.data)
-
+    def post(self, request):
+        serializer = BOMSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        component = serializer.validated_data["component"]
-
-        # -------------------------------------------------------
-        # Check component belongs to logged-in company
-        # -------------------------------------------------------
+        component = serializer.validated_data.get("component")
 
         if component.company_id != request.user.id:
-
             return Response(
                 {
                     "success": False,
@@ -69,12 +63,7 @@ class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # -------------------------------------------------------
-        # Check BOM already exists for component
-        # -------------------------------------------------------
-
         if BOM.objects.filter(component=component).exists():
-
             return Response(
                 {
                     "success": False,
@@ -82,10 +71,6 @@ class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        # -------------------------------------------------------
-        # Create BOM
-        # -------------------------------------------------------
 
         bom = serializer.save(company=request.user)
 
@@ -100,50 +85,37 @@ class BOMCreateAPIView(BaseAPIView, generics.CreateAPIView):
 
 
 # ===============================================================
-# BOM LIST API
+# BOM LIST API                  PRODUCT + CATEGORY FILTER
 # ===============================================================
+class BOMListAPIView(BaseAPIView):
 
-
-class BOMListAPIView(BaseAPIView, generics.ListAPIView):
-    serializer_class = BOMSerializer
-
-    def get_queryset(self):
-
-        queryset = BOM.objects.filter(company=self.request.user).select_related(
+    def get(self, request):
+        queryset = BOM.objects.filter(company=request.user).select_related(
             "component",
             "component__product",
             "component__category",
         )
 
-        # -------------------------------------------------------
-        # Filter by Product
-        #
-        # GET /api/bom/?product=8
-        # -------------------------------------------------------
-
-        product_id = self.request.query_params.get("product")
+        product_id = request.query_params.get("product")
 
         if product_id:
             queryset = queryset.filter(component__product_id=product_id)
 
-        # -------------------------------------------------------
-        # Filter by Category
-        #
-        # GET /api/bom/?category=6
-        # -------------------------------------------------------
-
-        category_id = self.request.query_params.get("category")
+        category_id = request.query_params.get("category")
 
         if category_id:
             queryset = queryset.filter(component__category_id=category_id)
 
-        # -------------------------------------------------------
-        # Filter by Product + Category
-        #
-        # GET /api/bom/?product=8&category=6
-        # -------------------------------------------------------
+        serializer = BOMSerializer(queryset, many=True)
 
-        return queryset
+        return Response(
+            {
+                "success": True,
+                "message": "BOMs retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # ===============================================================
@@ -151,54 +123,59 @@ class BOMListAPIView(BaseAPIView, generics.ListAPIView):
 # ===============================================================
 
 
-class BOMRetrieveAPIView(BaseAPIView, generics.RetrieveAPIView):
-    serializer_class = BOMSerializer
+class BOMRetrieveAPIView(BaseAPIView):
 
-    def get_queryset(self):
+    def get(self, request, pk):
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "component",
+                "component__product",
+                "component__category",
+            ),
+            id=pk,
+            company=request.user,
+        )
 
-        return BOM.objects.filter(company=self.request.user).select_related(
-            "component",
-            "component__product",
-            "component__category",
+        serializer = BOMSerializer(bom)
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
         )
 
 
 # ===============================================================
 # BOM UPDATE API
 # ===============================================================
-
-
-# ===============================================================
-# BOM UPDATE API
-# ===============================================================
-
-
-class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
-    serializer_class = BOMSerializer
-
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user).select_related(
-            "component",
-            "component__product",
-            "component__category",
-        )
+class BOMUpdateAPIView(BaseAPIView):
 
     @transaction.atomic
-    def update(self, request, *args, **kwargs):
+    def put(self, request, pk):
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "component",
+                "component__product",
+                "component__category",
+            ),
+            id=pk,
+            company=request.user,
+        )
 
-        partial = kwargs.pop("partial", False)
-
-        instance = self.get_object()
-
-        serializer = self.get_serializer(
-            instance,
+        serializer = BOMSerializer(
+            bom,
             data=request.data,
-            partial=partial,
         )
 
         serializer.is_valid(raise_exception=True)
 
-        component = serializer.validated_data.get("component", instance.component)
+        component = serializer.validated_data.get(
+            "component",
+            bom.component,
+        )
 
         if component.company_id != request.user.id:
             return Response(
@@ -209,9 +186,61 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Check component already has another BOM
-        if BOM.objects.filter(component=component).exclude(id=instance.id).exists():
+        if BOM.objects.filter(component=component).exclude(id=bom.id).exists():
+            return Response(
+                {
+                    "success": False,
+                    "message": "This component already has a BOM.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
+        bom = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "BOM updated successfully.",
+                "data": BOMSerializer(bom).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        bom = get_object_or_404(
+            BOM.objects.select_related(
+                "component",
+                "component__product",
+                "component__category",
+            ),
+            id=pk,
+            company=request.user,
+        )
+
+        serializer = BOMSerializer(
+            bom,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        component = serializer.validated_data.get(
+            "component",
+            bom.component,
+        )
+
+        if component.company_id != request.user.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "You cannot assign this component to the BOM.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if BOM.objects.filter(component=component).exclude(id=bom.id).exists():
             return Response(
                 {
                     "success": False,
@@ -235,43 +264,33 @@ class BOMUpdateAPIView(BaseAPIView, generics.UpdateAPIView):
 # ===============================================================
 # BOM DELETE API
 # ===============================================================
-
-
-class BOMDeleteAPIView(BaseAPIView, generics.DestroyAPIView):
-    serializer_class = BOMSerializer
-
-    def get_queryset(self):
-        return BOM.objects.filter(company=self.request.user)
+class BOMDeleteAPIView(BaseAPIView):
 
     @transaction.atomic
-    def destroy(self, request, *args, **kwargs):
+    def delete(self, request, pk):
+        bom = get_object_or_404(
+            BOM,
+            id=pk,
+            company=request.user,
+        )
 
-        instance = self.get_object()
-
-        instance.delete()
+        bom.delete()
 
         return Response(
             {
                 "success": True,
                 "message": "BOM deleted successfully.",
-            }, 
+            },
             status=status.HTTP_200_OK,
         )
 
 
 # ===============================================================
-#                       BOM DOWNLOAD API
+#                       BOM DOWNLOAD PDF API
 # ===============================================================
-class BOMDownloadPDFAPIView(APIView):
-    authentication_classes = [CustomJWTAuthentication]
-    permission_classes = [IsAuthenticated]
+class BOMDownloadPDFAPIView(BaseAPIView):
 
     def get(self, request, pk):
-
-        # ======================================================
-        # 1. Get BOM
-        # ======================================================
-
         try:
             bom = BOM.objects.select_related(
                 "component",
@@ -288,12 +307,8 @@ class BOMDownloadPDFAPIView(APIView):
                     "success": False,
                     "message": "BOM not found.",
                 },
-                status=404,
+                status=status.HTTP_404_NOT_FOUND,
             )
-
-        # ======================================================
-        # 2. Create PDF Buffer
-        # ======================================================
 
         buffer = BytesIO()
 
@@ -305,12 +320,8 @@ class BOMDownloadPDFAPIView(APIView):
             topMargin=15 * mm,
             bottomMargin=15 * mm,
         )
- 
-        elements = []
 
-        # ======================================================
-        # 3. Styles
-        # ======================================================
+        elements = []
 
         styles = getSampleStyleSheet()
 
@@ -336,10 +347,6 @@ class BOMDownloadPDFAPIView(APIView):
             fontSize=9,
         )
 
-        # ======================================================
-        # 4. Title
-        # ======================================================
-
         elements.append(
             Paragraph(
                 "BILL OF MATERIALS",
@@ -354,14 +361,18 @@ class BOMDownloadPDFAPIView(APIView):
             )
         )
 
-        elements.append(Spacer(1, 5))
-
-        # ======================================================
-        # 5. BOM Information
-        # ======================================================
+        elements.append(
+            Spacer(
+                1,
+                5,
+            )
+        )
 
         bom_data = [
-            ["BOM Name", bom.bom_name],
+            [
+                "BOM Name",
+                bom.bom_name,
+            ],
             [
                 "Component",
                 bom.component.component_name,
@@ -418,7 +429,10 @@ class BOMDownloadPDFAPIView(APIView):
 
         table = Table(
             bom_data,
-            colWidths=[45 * mm, 125 * mm],
+            colWidths=[
+                45 * mm,
+                125 * mm,
+            ],
         )
 
         table.setStyle(
@@ -491,15 +505,7 @@ class BOMDownloadPDFAPIView(APIView):
 
         elements.append(table)
 
-        # ======================================================
-        # 6. Build PDF
-        # ======================================================
-
         doc.build(elements)
-
-        # ======================================================
-        # 7. Return PDF Response
-        # ======================================================
 
         buffer.seek(0)
 

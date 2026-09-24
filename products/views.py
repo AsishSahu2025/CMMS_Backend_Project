@@ -1,9 +1,12 @@
-
-from rest_framework import generics, status
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework.generics import get_object_or_404
+
 from .models import Product, ProductCategory, StatusChoices
 from .utils import generate_product_uid
+
 from .serializers import (
     ProductCreateSerializer,
     ProductDeleteSerializer,
@@ -13,179 +16,309 @@ from .serializers import (
     AddProductCategorySerializer,
     ProductCategoryDeleteSerializer,
     ListProductCategorySerializer,
-) 
+)
+
+# --------------------- Add Product ---------------------
 
 
-
-# -------------  Add Product View -----------------
-
-class ProductAddAPIView(generics.CreateAPIView):
+class ProductAddAPIView(APIView):
     permission_classes = [IsAuthenticated]
-    queryset = Product.objects.all()
-    serializer_class = ProductCreateSerializer
 
-    def perform_create(self, serializer):
-        company = self.request.user
-        product_uid = generate_product_uid(company)
-        serializer.save(company=company, product_uid=product_uid, status=StatusChoices.IN_DEVELOPMENT)
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+    def post(self, request):
+        serializer = ProductCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
+
+        company = request.user
+        product_uid = generate_product_uid(company)
+
+        product = serializer.save(
+            company=company,
+            product_uid=product_uid,
+            status=StatusChoices.IN_DEVELOPMENT,
+        )
 
         return Response(
             {
                 "success": True,
                 "message": "Product created successfully.",
-                "data": serializer.data
+                "data": ProductCreateSerializer(product).data,
             },
-            status=status.HTTP_201_CREATED
+            status=status.HTTP_201_CREATED,
         )
-        
-        
-        
-        
-# ---------------------  Update Product View -----------------
-                                                                                                             
-class ProductUpdateView(generics.UpdateAPIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = ProductUpdateSerializer
-    lookup_field = "product_uid"
 
-    def get_queryset(self):
-       
-        return Product.objects.filter(company = self.request.user)
-    
-    
-    
-    
-    
-# ---------------------  List All Products View -----------------
-class AllProductView(generics.ListAPIView): # fetch all products for the authenticated company
-    permission_classes = [IsAuthenticated]
-    serializer_class = ProductListSerializer
 
-    def get_queryset(self):
-        return (
-            Product.objects
-            .filter(company=self.request.user)
-            .select_related("product_category")
+# --------------------- Update Product ---------------------
+
+
+class ProductUpdateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, product_uid):
+        product = get_object_or_404(
+            Product,
+            product_uid=product_uid,
+            company=request.user,
         )
-        
-        
-        
-        
 
-#---------------------  Delete Product View -----------------
-class ProductDeleteView(generics.DestroyAPIView):
+        serializer = ProductUpdateSerializer(
+            product,
+            data=request.data,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        product = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product updated successfully.",
+                "data": ProductUpdateSerializer(product).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, product_uid):
+        product = get_object_or_404(
+            Product,
+            product_uid=product_uid,
+            company=request.user,
+        )
+
+        serializer = ProductUpdateSerializer(
+            product,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        product = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product updated successfully.",
+                "data": ProductUpdateSerializer(product).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# --------------------- List All Products ---------------------
+
+
+class AllProductView(APIView):
     permission_classes = [IsAuthenticated]
-    serializer_class = ProductDeleteSerializer  
-    lookup_field = "product_uid"
 
-    def get_queryset(self):
-        return Product.objects.filter(company=self.request.user)
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        product_name = instance.name
-        self.perform_destroy(instance)
+    def get(self, request):
+        products = Product.objects.filter(company=request.user).select_related(
+            "product_category"
+        )
+
+        serializer = ProductListSerializer(
+            products,
+            many=True,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Products retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# --------------------- Delete Product ---------------------
+
+
+class ProductDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, product_uid):
+        product = get_object_or_404(
+            Product,
+            product_uid=product_uid,
+            company=request.user,
+        )
+
+        product_name = product.name
+
+        product.delete()
 
         return Response(
             {
                 "status": True,
-                "message": f"Product '{product_name}' deleted successfully."
+                "message": f"Product '{product_name}' deleted successfully.",
             },
-            status=status.HTTP_200_OK
-    )
-        
-        
-        
-        
-        
-#---------------------  Product Detail View -----------------        
-class ProductDetailView(generics.RetrieveAPIView): # fetch a single product's details
-    permission_classes = [IsAuthenticated]
-    serializer_class = ProductDetailSerializer
-    lookup_field = "product_uid"
-    
-    def get_queryset(self):
-        return Product.objects.filter(company=self.request.user)
-    
-    
-    
-    
-#--------------------Add Product Category View--------------------  
-class ProductCategoryAddAPIView(generics.CreateAPIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = AddProductCategorySerializer
+            status=status.HTTP_200_OK,
+        )
 
-    def perform_create(self, serializer):
-        company = self.request.user
-        serializer.save(company=company)
-        
-        
-        
-        
-        
-# --------------------List Product Category View when is_active is True--------------------   
-class ProductCategoryListView(generics.ListAPIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = ListProductCategorySerializer
-    
 
-    def get_queryset(self):
-        
-        is_active = self.request.query_params.get("is_active", True)
-       
+# --------------------- Product Detail ---------------------
+
+
+class ProductDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, product_uid):
+        product = get_object_or_404(
+            Product.objects.select_related("product_category"),
+            product_uid=product_uid,
+            company=request.user,
+        )
+
+        serializer = ProductDetailSerializer(product)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product details retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# --------------------- Add Product Category ---------------------
+
+
+class ProductCategoryAddAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = AddProductCategorySerializer(data=request.data)
+
+        serializer.is_valid(raise_exception=True)
+
+        category = serializer.save(company=request.user)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product category created successfully.",
+                "data": AddProductCategorySerializer(category).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# --------------------- List Product Categories ---------------------
+
+
+class ProductCategoryListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        is_active = request.query_params.get(
+            "is_active",
+            "true",
+        )
+
+        if isinstance(is_active, str):
+            is_active = is_active.lower() == "true"
+
         queryset = ProductCategory.objects.filter(
-                company=self.request.user,is_active=is_active
-            )
+            company=request.user,
+            is_active=is_active,
+        )
 
-        return queryset
-    
-    
+        serializer = ListProductCategorySerializer(
+            queryset,
+            many=True,
+        )
 
-#  --------------------Delete Product Category View--------------------
-class ProductCategoryDeleteView(generics.DestroyAPIView):
+        return Response(
+            {
+                "success": True,
+                "message": "Product categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# --------------------- Delete Product Category ---------------------
+
+
+class ProductCategoryDeleteView(APIView):
     permission_classes = [IsAuthenticated]
-    serializer_class = ProductCategoryDeleteSerializer
-    lookup_field = "id"
 
-    def get_queryset(self):
-        return ProductCategory.objects.filter(company=self.request.user)
-    
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        category_name = instance.category_name
-        self.perform_destroy(instance)
+    def delete(self, request, id):
+        category = get_object_or_404(
+            ProductCategory,
+            id=id,
+            company=request.user,
+        )
+
+        category_name = category.category_name
+
+        category.delete()
 
         return Response(
             {
                 "status": True,
-                "message": f"Product Category '{category_name}' deleted successfully."
+                "message": (
+                    f"Product Category '{category_name}' " "deleted successfully."
+                ),
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
-        
-        
-        
- #............Product Category Update View................
- 
-class ProductCategoryUpdateView(generics.UpdateAPIView):
+
+
+# --------------------- Update Product Category ---------------------
+
+
+class ProductCategoryUpdateView(APIView):
     permission_classes = [IsAuthenticated]
-    serializer_class = AddProductCategorySerializer
-    lookup_field = "id"
-    def perform_update(self, serializer):
-            company = self.request.user
-            serializer.save(company=company) 
-    def get_queryset(self):
-        return ProductCategory.objects.filter(company=self.request.user)
-        
 
+    def put(self, request, id):
+        category = get_object_or_404(
+            ProductCategory,
+            id=id,
+            company=request.user,
+        )
 
+        serializer = AddProductCategorySerializer(
+            category,
+            data=request.data,
+        )
 
-    
-   
-    
-    
-    
+        serializer.is_valid(raise_exception=True)
+
+        category = serializer.save(company=request.user)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product category updated successfully.",
+                "data": AddProductCategorySerializer(category).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, id):
+        category = get_object_or_404(
+            ProductCategory,
+            id=id,
+            company=request.user,
+        )
+
+        serializer = AddProductCategorySerializer(
+            category,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        category = serializer.save(company=request.user)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product category updated successfully.",
+                "data": AddProductCategorySerializer(category).data,
+            },
+            status=status.HTTP_200_OK,
+        )

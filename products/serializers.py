@@ -4,29 +4,40 @@ from .business_rules import LIFECYCLE_TRL_MAPPING
 
 # ----------------------  Product Create Serializer -----------------
 
+
 class ProductCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = "__all__"
-        read_only_fields = ["product_uid","company","status","created_at","updated_at"]
+        read_only_fields = [
+            "product_uid",
+            "company",
+            "status",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate(self, attrs):
         start_date = attrs.get("start_date")
         target_date = attrs.get("target_date")
 
         if start_date and target_date and target_date < start_date:
-            raise serializers.ValidationError({"message":"Target date must be greater than or equal to the start date."})
-        
+            raise serializers.ValidationError(
+                {
+                    "message": "Target date must be greater than or equal to the start date."
+                }
+            )
+
         product_category = attrs.get("product_category")
 
         if (
             product_category
             and product_category.company_id != self.context["request"].user.id
         ):
-            raise serializers.ValidationError({
-                "product_category": "Invalid product category."
-            })
-        
+            raise serializers.ValidationError(
+                {"product_category": "Invalid product category."}
+            )
+
         # ----------------------------------------------------
         # Lifecycle Stage Validation
         # ----------------------------------------------------
@@ -36,61 +47,78 @@ class ProductCreateSerializer(serializers.ModelSerializer):
 
         allowed_trls = LIFECYCLE_TRL_MAPPING.get(lifecycle_stage)
 
-        if (allowed_trls is not None and current_trl not in allowed_trls):
-            raise serializers.ValidationError({
-                "current_trl": (
-                    f"{current_trl} is not allowed for "
-                    f"{lifecycle_stage.replace('_', ' ').title()} stage."
-                )
-            })
+        if allowed_trls is not None and current_trl not in allowed_trls:
+            raise serializers.ValidationError(
+                {
+                    "current_trl": (
+                        f"{current_trl} is not allowed for "
+                        f"{lifecycle_stage.replace('_', ' ').title()} stage."
+                    )
+                }
+            )
 
         return attrs
-    
-    
-    
-#----------------------  Product Update Serializer -----------------    
+
+
+# ----------------------  Product Update Serializer -----------------
+
 
 class ProductUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = "__all__"
-        read_only_fields = ["product_uid","company","status","created_at","updated_at"]
+        read_only_fields = [
+            "product_uid",
+            "company",
+            "status",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate(self, attrs):
         start_date = attrs.get("start_date", self.instance.start_date)
         target_date = attrs.get("target_date", self.instance.target_date)
 
         if start_date and target_date and target_date < start_date:
-            raise serializers.ValidationError({"message": "Target date must be greater than or equal to the start date."})
+            raise serializers.ValidationError(
+                {
+                    "message": "Target date must be greater than or equal to the start date."
+                }
+            )
 
         product_category = attrs.get("product_category")
-        if product_category and product_category.company_id != self.context["request"].user.id:
-            raise serializers.ValidationError({
-                "product_category": "Invalid product category."
-            })
+        if (
+            product_category
+            and product_category.company_id != self.context["request"].user.id
+        ):
+            raise serializers.ValidationError(
+                {"product_category": "Invalid product category."}
+            )
 
         lifecycle_stage = attrs.get("lifecycle_stage", self.instance.lifecycle_stage)
         current_trl = attrs.get("current_trl", self.instance.current_trl)
 
         allowed_trls = LIFECYCLE_TRL_MAPPING.get(lifecycle_stage)
         if allowed_trls is not None and current_trl not in allowed_trls:
-            raise serializers.ValidationError({
-                "current_trl": (
-                    f"{current_trl} is not allowed for "
-                    f"{lifecycle_stage.replace('_', ' ').title()} stage."
-                )
-            })
+            raise serializers.ValidationError(
+                {
+                    "current_trl": (
+                        f"{current_trl} is not allowed for "
+                        f"{lifecycle_stage.replace('_', ' ').title()} stage."
+                    )
+                }
+            )
 
         return attrs
-    
-    
-    
-    
-    
+
+
 # ----------------------  Product List Serializer -----------------
 
+
 class ProductListSerializer(serializers.ModelSerializer):
-    product_category = serializers.CharField(source="product_category.category_name", read_only=True)
+    product_category = serializers.CharField(
+        source="product_category.category_name", read_only=True
+    )
 
     class Meta:
         model = Product
@@ -100,75 +128,81 @@ class ProductListSerializer(serializers.ModelSerializer):
             "name",
             "product_category",
             "company",
-           
         ]
-        
-        
-             
+
+
 # ----------------------  Product Detail Serializer -----------------
-        
+
+
 class ProductDetailSerializer(serializers.ModelSerializer):
-   # product_category = serializers.CharField(source="product_category.category_name", read_only=True)
+    # product_category = serializers.CharField(source="product_category.category_name", read_only=True)
 
     class Meta:
         model = Product
         fields = "__all__"
-        
-        
-        
-        
-      
+
+
 # ----------------------  Product Delete Serializer -----------------
-        
+
+
 class ProductDeleteSerializer(serializers.ModelSerializer):
-    
+
     class Meta:
         model = Product
         fields = []
-        
-        
-        
-        
-        
-#----------------------AddProductCategory Serializers -----------------
+
+
+# ----------------------AddProductCategory Serializers -----------------
 class AddProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
         fields = "__all__"
         read_only_fields = ["company"]
-    
+
     def validate(self, attrs):
-        company = self.context['request'].user
+        company = self.context["request"].user
         category_name = attrs.get("category_name")
 
-        if ProductCategory.objects.filter(company=company, category_name=category_name).exists():
-            raise serializers.ValidationError({"message": "Product_Category with the given name is already associated with this company."})
-        
+        if ProductCategory.objects.filter(
+            company=company, category_name=category_name
+        ).exists():
+            raise serializers.ValidationError(
+                {
+                    "message": "Product_Category with the given name is already associated with this company."
+                }
+            )
+
         return attrs
-    
-    
-#----------------------ListProductCategory Serializers -----------------
+
+
+# ----------------------ListProductCategory Serializers -----------------
 class ListProductCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
-        fields = ["id", "category_name","is_active" ]
+        fields = ["id", "category_name", "is_active"]
 
-                        
         read_only_fields = ["company"]
-        
+
     def validate(self, attrs):
-        company = self.context['request'].user
+        company = self.context["request"].user
         category_name = attrs.get("category_name")
-        
-        if ProductCategory.objects.filter(company=company, category_name=category_name).exists():
-            raise serializers.ValidationError({"message": "Product_Category with the given name is already associated with this company."})
-        
-        return attrs    
-    
-#----------------------Delete ProductCategory Serializers -----------------
+
+        if ProductCategory.objects.filter(
+            company=company, category_name=category_name
+        ).exists():
+            raise serializers.ValidationError(
+                {
+                    "message": "Product_Category with the given name is already associated with this company."
+                }
+            )
+
+        return attrs
+
+
+# ----------------------Delete ProductCategory Serializers -----------------
+
 
 class ProductCategoryDeleteSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductCategory
         fields = []
-        

@@ -213,19 +213,19 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 # =============================================================
 
 
+from rest_framework import serializers
+from .models import Product
+
+
 class ProductListSerializer(serializers.ModelSerializer):
 
-    product_category = serializers.CharField(
-        source="product_category.category_name",
-        read_only=True,
-        allow_null=True,
+    product_category_name = serializers.CharField(
+        source="product_category.category_name", read_only=True
     )
 
-    warehouse_name = serializers.CharField(
-        source="warehouse.name",
-        read_only=True,
-        allow_null=True,
-    )
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
 
     class Meta:
         model = Product
@@ -235,9 +235,49 @@ class ProductListSerializer(serializers.ModelSerializer):
             "product_uid",
             "name",
             "product_category",
+            "product_category_name",
             "warehouse",
             "warehouse_name",
             "company",
+            "company_name",
+            "description",
+            "product_serial_num",
+            "product_version",
+            "bom_version",
+            "lifecycle_stage",
+            "current_trl",
+            "target_trl",
+            "project_name",
+            "lead_engineer",
+            "design_owner",
+            "start_date",
+            "target_date",
+            "status",
+            "product_status",
+            "model_number",
+            "part_number",
+            "firmware_version",
+            "hardware_version",
+            "processor",
+            "memory",
+            "storage",
+            "power_supply",
+            "connectivity",
+            "interfaces",
+            "enclosure_type",
+            "dimensions",
+            "created_at",
+            "updated_at",
+        ]
+
+        read_only_fields = [
+            "id",
+            "product_uid",
+            "product_category_name",
+            "warehouse_name",
+            "company_name",
+            "created_at",
+            "updated_at",
         ]
 
 

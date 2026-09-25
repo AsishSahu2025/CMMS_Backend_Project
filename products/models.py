@@ -60,7 +60,7 @@ class Product(models.Model):
     product_serial_num = models.CharField(max_length=255, blank=True)
     product_version = models.CharField(max_length=255, blank=True)
     bom_version = models.CharField(max_length=50, blank=True)
-    lifecycle_stage = models.CharField(max_length=20, choices=LifecycleStageChoices.choices)
+    lifecycle_stage = models.CharField(max_length=20, choices=LifecycleStageChoices.choices, blank=True)
     current_trl = models.CharField(max_length=100, choices=TrlChoices.choices)
     target_trl = models.CharField(max_length=100, choices=TrlChoices.choices)
     project_name = models.CharField(max_length=50)

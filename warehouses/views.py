@@ -49,7 +49,7 @@ class WarehouseCreateAPIView(APIView):
 
 # =======================================================
 #                    GET WAREHOUSES
-#              SEARCH + STATUS FILTER
+#          SEARCH + STATUS + TYPE FILTER
 # =======================================================
 class WarehouseListAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -64,6 +64,14 @@ class WarehouseListAPIView(APIView):
             )
             .order_by("-created_at")
         )
+
+        # -------------------------------------------------
+        # WAREHOUSE TYPE FILTER
+        # -------------------------------------------------
+        warehouse_type = request.query_params.get("warehouse_type")
+
+        if warehouse_type:
+            queryset = queryset.filter(warehouse_type_id=warehouse_type)
 
         # -------------------------------------------------
         # STATUS FILTER
@@ -84,7 +92,6 @@ class WarehouseListAPIView(APIView):
         search = request.query_params.get("search")
 
         if search:
-
             queryset = queryset.filter(
                 models.Q(name__icontains=search)
                 | models.Q(address__icontains=search)

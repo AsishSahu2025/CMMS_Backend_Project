@@ -9,8 +9,12 @@ from rest_framework.generics import get_object_or_404
 
 from openpyxl import Workbook
 
-from .models import Warehouse, Rack
-from .serializers import WarehouseSerializer, RackSerializer
+from .models import Warehouse, WarehouseDepartment, Rack
+from .serializers import (
+    WarehouseSerializer,
+    WarehouseDepartmentSerializer,
+    RackSerializer,
+)
 
 
 # =======================================================
@@ -20,6 +24,7 @@ class WarehouseCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+
         serializer = WarehouseSerializer(
             data=request.data,
             context={"request": request},
@@ -50,6 +55,7 @@ class WarehouseListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+
         queryset = (
             Warehouse.objects.filter(company=request.user)
             .select_related(
@@ -59,17 +65,26 @@ class WarehouseListAPIView(APIView):
             .order_by("-created_at")
         )
 
+        # -------------------------------------------------
+        # STATUS FILTER
+        # -------------------------------------------------
         is_active = request.query_params.get("is_active")
 
         if is_active is not None:
+
             if is_active.lower() == "true":
                 queryset = queryset.filter(is_active=True)
+
             elif is_active.lower() == "false":
                 queryset = queryset.filter(is_active=False)
 
+        # -------------------------------------------------
+        # SEARCH
+        # -------------------------------------------------
         search = request.query_params.get("search")
 
         if search:
+
             queryset = queryset.filter(
                 models.Q(name__icontains=search)
                 | models.Q(address__icontains=search)
@@ -99,6 +114,7 @@ class WarehouseDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
+
         warehouse = get_object_or_404(
             Warehouse.objects.select_related(
                 "company",
@@ -130,6 +146,7 @@ class WarehouseUpdateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, pk):
+
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -159,6 +176,7 @@ class WarehouseUpdateAPIView(APIView):
         )
 
     def patch(self, request, pk):
+
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -196,6 +214,7 @@ class WarehouseDeleteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
+
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -209,7 +228,7 @@ class WarehouseDeleteAPIView(APIView):
         return Response(
             {
                 "success": True,
-                "message": f"Warehouse '{warehouse_name}' deleted successfully.",
+                "message": (f"Warehouse '{warehouse_name}' " "deleted successfully."),
             },
             status=status.HTTP_200_OK,
         )
@@ -222,6 +241,7 @@ class WarehouseExportAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+
         warehouses = (
             Warehouse.objects.filter(company=request.user)
             .select_related(
@@ -231,6 +251,7 @@ class WarehouseExportAPIView(APIView):
         )
 
         workbook = Workbook()
+
         worksheet = workbook.active
         worksheet.title = "Warehouses"
 
@@ -247,24 +268,32 @@ class WarehouseExportAPIView(APIView):
         worksheet.append(headers)
 
         for warehouse in warehouses:
+
             worksheet.append(
                 [
                     warehouse.id,
                     warehouse.name,
                     warehouse.address or "",
-                    warehouse.warehouse_type.name if warehouse.warehouse_type else "",
+                    (warehouse.warehouse_type.name if warehouse.warehouse_type else ""),
                     warehouse.is_active,
                     warehouse.created_at.strftime("%Y-%m-%d %H:%M:%S"),
                     warehouse.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
                 ]
             )
 
+        # -------------------------------------------------
+        # AUTO COLUMN WIDTH
+        # -------------------------------------------------
         for column in worksheet.columns:
+
             max_length = 0
+
             column_letter = column[0].column_letter
 
             for cell in column:
+
                 if cell.value is not None:
+
                     max_length = max(
                         max_length,
                         len(str(cell.value)),
@@ -289,12 +318,245 @@ class WarehouseExportAPIView(APIView):
 
 
 # =============================================================
+#                 CREATE WAREHOUSE DEPARTMENT
+# =============================================================
+class WarehouseDepartmentCreateAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+
+        serializer = WarehouseDepartmentSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        department = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Warehouse department " "created successfully."),
+                "data": WarehouseDepartmentSerializer(
+                    department,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# =============================================================
+#                 LIST WAREHOUSE DEPARTMENTS
+#           SEARCH + WAREHOUSE + STATUS FILTER
+# =============================================================
+class WarehouseDepartmentListAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        queryset = (
+            WarehouseDepartment.objects.filter(warehouse__company=request.user)
+            .select_related(
+                "warehouse",
+                "warehouse__company",
+            )
+            .order_by("warehouse__name", "name")
+        )
+
+        # -------------------------------------------------
+        # WAREHOUSE FILTER
+        # -------------------------------------------------
+        warehouse = request.query_params.get("warehouse")
+
+        if warehouse:
+
+            queryset = queryset.filter(warehouse_id=warehouse)
+
+        # -------------------------------------------------
+        # STATUS FILTER
+        # -------------------------------------------------
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+
+            if is_active.lower() == "true":
+
+                queryset = queryset.filter(is_active=True)
+
+            elif is_active.lower() == "false":
+
+                queryset = queryset.filter(is_active=False)
+
+        # -------------------------------------------------
+        # SEARCH
+        # -------------------------------------------------
+        search = request.query_params.get("search")
+
+        if search:
+
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(description__icontains=search)
+                | models.Q(warehouse__name__icontains=search)
+            )
+
+        serializer = WarehouseDepartmentSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Warehouse departments " "retrieved successfully."),
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                GET SINGLE WAREHOUSE DEPARTMENT
+# =============================================================
+class WarehouseDepartmentDetailAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+
+        department = get_object_or_404(
+            WarehouseDepartment.objects.select_related(
+                "warehouse",
+                "warehouse__company",
+            ),
+            pk=pk,
+            warehouse__company=request.user,
+        )
+
+        serializer = WarehouseDepartmentSerializer(
+            department,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Warehouse department " "retrieved successfully."),
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                UPDATE WAREHOUSE DEPARTMENT
+# =============================================================
+class WarehouseDepartmentUpdateAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, pk):
+
+        department = get_object_or_404(
+            WarehouseDepartment,
+            pk=pk,
+            warehouse__company=request.user,
+        )
+
+        serializer = WarehouseDepartmentSerializer(
+            department,
+            data=request.data,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        department = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Warehouse department " "updated successfully."),
+                "data": WarehouseDepartmentSerializer(
+                    department,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+
+        department = get_object_or_404(
+            WarehouseDepartment,
+            pk=pk,
+            warehouse__company=request.user,
+        )
+
+        serializer = WarehouseDepartmentSerializer(
+            department,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        department = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Warehouse department " "updated successfully."),
+                "data": WarehouseDepartmentSerializer(
+                    department,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                DELETE WAREHOUSE DEPARTMENT
+# =============================================================
+class WarehouseDepartmentDeleteAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+
+        department = get_object_or_404(
+            WarehouseDepartment,
+            pk=pk,
+            warehouse__company=request.user,
+        )
+
+        department_name = department.name
+
+        department.delete()
+
+        return Response(
+            {
+                "success": True,
+                "message": (
+                    f"Warehouse department "
+                    f"'{department_name}' "
+                    "deleted successfully."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
 #                         CREATE RACK
 # =============================================================
 class RackCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+
         serializer = RackSerializer(
             data=request.data,
             context={"request": request},
@@ -326,6 +588,7 @@ class RackListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+
         queryset = (
             Rack.objects.filter(company=request.user)
             .select_related(
@@ -335,22 +598,37 @@ class RackListAPIView(APIView):
             .order_by("name")
         )
 
+        # -------------------------------------------------
+        # WAREHOUSE FILTER
+        # -------------------------------------------------
         warehouse = request.query_params.get("warehouse")
 
         if warehouse:
+
             queryset = queryset.filter(warehouse_id=warehouse)
 
+        # -------------------------------------------------
+        # STATUS FILTER
+        # -------------------------------------------------
         is_active = request.query_params.get("is_active")
 
         if is_active is not None:
+
             if is_active.lower() == "true":
+
                 queryset = queryset.filter(is_active=True)
+
             elif is_active.lower() == "false":
+
                 queryset = queryset.filter(is_active=False)
 
+        # -------------------------------------------------
+        # SEARCH
+        # -------------------------------------------------
         search = request.query_params.get("search")
 
         if search:
+
             queryset = queryset.filter(
                 models.Q(name__icontains=search)
                 | models.Q(code__icontains=search)
@@ -381,6 +659,7 @@ class RackRetrieveAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
+
         rack = get_object_or_404(
             Rack.objects.select_related(
                 "company",
@@ -412,6 +691,7 @@ class RackUpdateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, pk):
+
         rack = get_object_or_404(
             Rack,
             pk=pk,
@@ -441,6 +721,7 @@ class RackUpdateAPIView(APIView):
         )
 
     def patch(self, request, pk):
+
         rack = get_object_or_404(
             Rack,
             pk=pk,
@@ -478,6 +759,7 @@ class RackDeleteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
+
         rack = get_object_or_404(
             Rack,
             pk=pk,

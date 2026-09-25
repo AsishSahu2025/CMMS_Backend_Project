@@ -18,8 +18,6 @@ from .serializers import (
     InventoryProductCreateUpdateSerializer,
 )
 
-
-
 # =======================================================
 #                    CREATE INVENTORY PRODUCT
 # =======================================================
@@ -29,7 +27,10 @@ class InventoryProductCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        serializer = InventoryProductCreateUpdateSerializer(data=request.data)
+        serializer = InventoryProductCreateUpdateSerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
         serializer.is_valid(raise_exception=True)
 
@@ -54,7 +55,6 @@ class InventoryProductListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
         queryset = (
             InventoryProduct.objects.filter(company=request.user)
             .select_related(
@@ -68,13 +68,10 @@ class InventoryProductListAPIView(APIView):
         is_active = request.query_params.get("is_active")
 
         if is_active is not None:
-
             if is_active.lower() == "true":
                 queryset = queryset.filter(is_active=True)
-
             elif is_active.lower() == "false":
                 queryset = queryset.filter(is_active=False)
-
 
         product_status = request.query_params.get("status")
 
@@ -91,14 +88,24 @@ class InventoryProductListAPIView(APIView):
         if supplier:
             queryset = queryset.filter(supplier_id=supplier)
 
+        product = request.query_params.get("product")
+
+        if product:
+            queryset = queryset.filter(product_id=product)
+
         search = request.query_params.get("search")
 
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search) | models.Q(sku__icontains=search)
+                models.Q(product__name__icontains=search)
+                | models.Q(sku__icontains=search)
+                | models.Q(description__icontains=search)
             )
 
-        serializer = InventoryProductListSerializer(queryset, many=True)
+        serializer = InventoryProductListSerializer(
+            queryset,
+            many=True,
+        )
 
         return Response(
             {
@@ -119,7 +126,6 @@ class InventoryProductDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-
         product = get_object_or_404(
             InventoryProduct.objects.select_related(
                 "product",
@@ -130,7 +136,10 @@ class InventoryProductDetailAPIView(APIView):
             company=request.user,
         )
 
-        serializer = InventoryProductSerializer(product)
+        serializer = InventoryProductSerializer(
+            product,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -151,7 +160,6 @@ class InventoryProductUpdateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, pk):
-
         product = get_object_or_404(
             InventoryProduct,
             pk=pk,
@@ -161,6 +169,7 @@ class InventoryProductUpdateAPIView(APIView):
         serializer = InventoryProductCreateUpdateSerializer(
             product,
             data=request.data,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
@@ -177,7 +186,6 @@ class InventoryProductUpdateAPIView(APIView):
         )
 
     def patch(self, request, pk):
-
         product = get_object_or_404(
             InventoryProduct,
             pk=pk,
@@ -188,6 +196,7 @@ class InventoryProductUpdateAPIView(APIView):
             product,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
@@ -213,21 +222,22 @@ class InventoryProductDeleteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-
         product = get_object_or_404(
             InventoryProduct,
             pk=pk,
             company=request.user,
         )
 
-        product_name = product.name
+        product_name = product.product.name if product.product else product.sku
 
         product.delete()
 
         return Response(
             {
                 "success": True,
-                "message": f"Inventory product '{product_name}' deleted successfully.",
+                "message": (
+                    f"Inventory product '{product_name}' " "deleted successfully."
+                ),
             },
             status=status.HTTP_200_OK,
         )
@@ -242,7 +252,6 @@ class InventoryProductSummaryAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
         products = InventoryProduct.objects.filter(
             company=request.user,
             is_active=True,
@@ -275,9 +284,12 @@ class InventoryProductSummaryAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+
 # ======================================================
 #               IMPORT INVENTORY PRODUCTS
 # ======================================================
+
+
 class InventoryProductImportAPIView(APIView):
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
@@ -307,13 +319,10 @@ class InventoryProductImportAPIView(APIView):
             workbook = load_workbook(file)
             worksheet = workbook.active
 
-            headers = [
-                cell.value
-                for cell in worksheet[1]
-            ]
+            headers = [cell.value for cell in worksheet[1]]
 
             required_headers = [
-                "name",
+                "product",
                 "sku",
                 "description",
                 "price",
@@ -327,9 +336,7 @@ class InventoryProductImportAPIView(APIView):
             ]
 
             missing_headers = [
-                header
-                for header in required_headers
-                if header not in headers
+                header for header in required_headers if header not in headers
             ]
 
             if missing_headers:
@@ -352,18 +359,27 @@ class InventoryProductImportAPIView(APIView):
                 ),
                 start=2,
             ):
-                row_data = dict(
-                    zip(headers, row)
-                )
+                row_data = dict(zip(headers, row))
 
-                name = row_data.get("name")
+                product_id = row_data.get("product")
                 sku = row_data.get("sku")
 
-                if not name or not sku:
+                if not product_id or not sku:
                     errors.append(
                         {
                             "row": row_number,
-                            "message": "Name and SKU are required.",
+                            "message": "Product and SKU are required.",
+                        }
+                    )
+                    continue
+
+                try:
+                    product_id = int(product_id)
+                except (ValueError, TypeError):
+                    errors.append(
+                        {
+                            "row": row_number,
+                            "message": "Product must be a valid product ID.",
                         }
                     )
                     continue
@@ -381,48 +397,64 @@ class InventoryProductImportAPIView(APIView):
                     )
                     continue
 
-                product = InventoryProduct.objects.create(
-                    company=request.user,
-                    name=name,
-                    sku=sku,
-                    description=row_data.get(
-                        "description"
-                    ) or "",
-                    price=row_data.get(
-                        "price"
-                    ) or 0,
-                    cost_price=row_data.get(
-                        "cost_price"
-                    ) or 0,
-                    stock_quantity=row_data.get(
-                        "stock_quantity"
-                    ) or 0,
-                    reserved_quantity=row_data.get(
-                        "reserved_quantity"
-                    ) or 0,
-                    status=row_data.get(
-                        "status"
-                    ) or "AVAILABLE",
-                    qr_code=row_data.get(
-                        "qr_code"
-                    ) or "",
-                    expire_date=row_data.get(
-                        "expire_date"
-                    ),
-                    is_active=(
-                        row_data.get(
-                            "is_active"
-                        )
-                        if row_data.get("is_active") is not None
-                        else True
-                    ),
-                )
+                if InventoryProduct.objects.filter(
+                    product_id=product_id,
+                ).exists():
+                    errors.append(
+                        {
+                            "row": row_number,
+                            "product": product_id,
+                            "message": "This product already has an inventory record.",
+                        }
+                    )
+                    continue
 
-                imported_products.append(product)
+                try:
+                    product = request.user.products.get(id=product_id)
+                except Product.DoesNotExist:
+                    errors.append(
+                        {
+                            "row": row_number,
+                            "product": product_id,
+                            "message": "Product does not belong to your company.",
+                        }
+                    )
+                    continue
+
+                try:
+                    inventory_product = InventoryProduct.objects.create(
+                        company=request.user,
+                        product=product,
+                        sku=sku,
+                        description=row_data.get("description") or "",
+                        price=row_data.get("price") or 0,
+                        cost_price=row_data.get("cost_price") or 0,
+                        stock_quantity=row_data.get("stock_quantity") or 0,
+                        reserved_quantity=row_data.get("reserved_quantity") or 0,
+                        status=row_data.get("status") or "AVAILABLE",
+                        qr_code=row_data.get("qr_code") or "",
+                        expire_date=row_data.get("expire_date"),
+                        is_active=(
+                            row_data.get("is_active")
+                            if row_data.get("is_active") is not None
+                            else True
+                        ),
+                    )
+
+                    imported_products.append(inventory_product)
+
+                except Exception as e:
+                    errors.append(
+                        {
+                            "row": row_number,
+                            "message": str(e),
+                        }
+                    )
 
             serializer = InventoryProductSerializer(
                 imported_products,
                 many=True,
+                context={"request": request},
             )
 
             return Response(
@@ -450,21 +482,25 @@ class InventoryProductImportAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+
 # =======================================================
 #           EXPORT INVENTORY PRODUCTS
 # =======================================================
+
 
 class InventoryProductExportAPIView(APIView):
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        products = InventoryProduct.objects.filter(
-            company=request.user
-        ).select_related(
-            "product",
-            "category",
-            "supplier",
+        products = (
+            InventoryProduct.objects.filter(company=request.user)
+            .select_related(
+                "product",
+                "category",
+                "supplier",
+            )
+            .order_by("-created_at")
         )
 
         workbook = Workbook()
@@ -473,7 +509,7 @@ class InventoryProductExportAPIView(APIView):
 
         headers = [
             "id",
-            "name",
+            "product",
             "sku",
             "description",
             "price",
@@ -485,7 +521,6 @@ class InventoryProductExportAPIView(APIView):
             "qr_code",
             "expire_date",
             "is_active",
-            "product",
             "category",
             "supplier",
             "created_at",
@@ -494,37 +529,38 @@ class InventoryProductExportAPIView(APIView):
 
         worksheet.append(headers)
 
-        for product in products:
+        for inventory_product in products:
             worksheet.append(
                 [
-                    product.id,
-                    product.name,
-                    product.sku,
-                    product.description,
-                    product.price,
-                    product.cost_price,
-                    product.stock_quantity,
-                    product.reserved_quantity,
-                    product.available_quantity,
-                    product.status,
-                    product.qr_code,
-                    product.expire_date,
-                    product.is_active,
-                    product.product.name
-                    if product.product
-                    else "",
-                    product.category.category_name
-                    if product.category
-                    else "",
-                    product.supplier.name
-                    if product.supplier
-                    else "",
-                    product.created_at.strftime(
-                        "%Y-%m-%d %H:%M:%S"
+                    inventory_product.id,
+                    (
+                        inventory_product.product.name
+                        if inventory_product.product
+                        else ""
                     ),
-                    product.updated_at.strftime(
-                        "%Y-%m-%d %H:%M:%S"
+                    inventory_product.sku,
+                    inventory_product.description,
+                    inventory_product.price,
+                    inventory_product.cost_price,
+                    inventory_product.stock_quantity,
+                    inventory_product.reserved_quantity,
+                    inventory_product.available_quantity,
+                    inventory_product.status,
+                    inventory_product.qr_code,
+                    inventory_product.expire_date,
+                    inventory_product.is_active,
+                    (
+                        inventory_product.category.category_name
+                        if inventory_product.category
+                        else ""
                     ),
+                    (
+                        inventory_product.supplier.name
+                        if inventory_product.supplier
+                        else ""
+                    ),
+                    inventory_product.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                    inventory_product.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
                 ]
             )
 
@@ -539,23 +575,18 @@ class InventoryProductExportAPIView(APIView):
                         len(str(cell.value)),
                     )
 
-            worksheet.column_dimensions[
-                column_letter
-            ].width = min(
+            worksheet.column_dimensions[column_letter].width = min(
                 max_length + 2,
                 40,
             )
 
         response = HttpResponse(
             content_type=(
-                "application/vnd.openxmlformats-officedocument."
-                "spreadsheetml.sheet"
+                "application/vnd.openxmlformats-officedocument." "spreadsheetml.sheet"
             )
         )
 
-        response[
-            "Content-Disposition"
-        ] = (
+        response["Content-Disposition"] = (
             'attachment; filename="inventory_products.xlsx"'
         )
 

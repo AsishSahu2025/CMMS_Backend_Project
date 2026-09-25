@@ -7,6 +7,11 @@ from .views import (
     WarehouseDetailAPIView,
     WarehouseUpdateAPIView,
     WarehouseDeleteAPIView,
+    WarehouseDepartmentCreateAPIView,
+    WarehouseDepartmentListAPIView,
+    WarehouseDepartmentDetailAPIView,
+    WarehouseDepartmentUpdateAPIView,
+    WarehouseDepartmentDeleteAPIView,
     RackCreateAPIView,
     RackListAPIView,
     RackRetrieveAPIView,
@@ -25,6 +30,15 @@ urlpatterns = [
     path("<int:pk>/update/", WarehouseUpdateAPIView.as_view(), name="warehouse-update"),
     path("<int:pk>/delete/", WarehouseDeleteAPIView.as_view(), name="warehouse-delete"),
     path("export/", WarehouseExportAPIView.as_view(), name="warehouse-export"),
+
+    # =======================================================
+    #                WAREHOUSE DEPARTMENTS
+    # =======================================================
+    path("department/create/", WarehouseDepartmentCreateAPIView.as_view(), name="warehouse-department-create"),
+    path("department/list/", WarehouseDepartmentListAPIView.as_view(), name="warehouse-department-list"),
+    path("department/<int:pk>/", WarehouseDepartmentDetailAPIView.as_view(), name="warehouse-department-detail"),
+    path("department/update/<int:pk>/", WarehouseDepartmentUpdateAPIView.as_view(), name="warehouse-department-update"),
+    path("department/delete/<int:pk>/", WarehouseDepartmentDeleteAPIView.as_view(), name="warehouse-department-delete"),
 
     # =======================================================
     #                           RACKS

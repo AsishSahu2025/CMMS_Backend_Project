@@ -15,7 +15,6 @@ class InventoryProduct(models.Model):
     category = models.ForeignKey(ProductCategory, on_delete=models.SET_NULL, null=True, blank=True)
     supplier = models.ForeignKey("suppliers.Supplier", on_delete=models.SET_NULL, null=True, blank=True)
 
-    name = models.CharField(max_length=255)
     sku = models.CharField(max_length=100)
     description = models.TextField(blank=True)
 
@@ -39,7 +38,9 @@ class InventoryProduct(models.Model):
         unique_together = ("company", "sku")
 
     def __str__(self):
-        return self.name
+        if self.product:
+            return self.product.name
+        return self.sku
 
     @property
     def available_quantity(self):

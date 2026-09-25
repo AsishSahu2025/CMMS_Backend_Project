@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Warehouse, WarehouseType, Rack
+from .models import Warehouse, WarehouseDepartment, WarehouseType, Rack
 
 
 # =======================================================
@@ -84,6 +84,50 @@ class WarehouseAdmin(admin.ModelAdmin):
     )
 
 
+# =======================================================
+#              WAREHOUSE DEPARTMENT ADMIN
+# =======================================================
+@admin.register(WarehouseDepartment)
+class WarehouseDepartmentAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "warehouse",
+        "name",
+        "description",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    search_fields = (
+        "name",
+        "description",
+        "warehouse__name",
+    )
+
+    list_filter = (
+        "warehouse",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    ordering = (
+        "warehouse",
+        "name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+
+    autocomplete_fields = (
+        "warehouse",
+    )
+
+    
 # =======================================================
 #                       RACK ADMIN
 # =======================================================

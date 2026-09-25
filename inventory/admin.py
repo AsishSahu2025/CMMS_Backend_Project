@@ -4,9 +4,13 @@ from .models import InventoryProduct
 
 @admin.register(InventoryProduct)
 class InventoryProductAdmin(admin.ModelAdmin):
+
+    # =======================================================
+    #                    LIST DISPLAY
+    # =======================================================
     list_display = (
         "id",
-        "name",
+        "product",
         "sku",
         "company",
         "category",
@@ -20,6 +24,9 @@ class InventoryProductAdmin(admin.ModelAdmin):
         "created_at",
     )
 
+    # =======================================================
+    #                      FILTERS
+    # =======================================================
     list_filter = (
         "status",
         "is_active",
@@ -29,22 +36,37 @@ class InventoryProductAdmin(admin.ModelAdmin):
         "created_at",
     )
 
+    # =======================================================
+    #                       SEARCH
+    # =======================================================
     search_fields = (
-        "name",
+        "product__name",
         "sku",
         "description",
     )
 
+    # =======================================================
+    #                  READ-ONLY FIELDS
+    # =======================================================
     readonly_fields = (
         "created_at",
         "updated_at",
         "available_quantity",
     )
 
+    # =======================================================
+    #                    PAGINATION
+    # =======================================================
     list_per_page = 20
 
+    # =======================================================
+    #                       ORDERING
+    # =======================================================
     ordering = ("-created_at",)
 
+    # =======================================================
+    #                      FIELDSETS
+    # =======================================================
     fieldsets = (
         (
             "Basic Information",
@@ -52,7 +74,6 @@ class InventoryProductAdmin(admin.ModelAdmin):
                 "fields": (
                     "company",
                     "product",
-                    "name",
                     "sku",
                     "description",
                     "category",

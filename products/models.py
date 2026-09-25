@@ -1,5 +1,7 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 from organizations.models import Company
+from warehouses.models import Warehouse
 
 # Create your models here.
 class ProductCategory(models.Model):
@@ -49,8 +51,9 @@ class ProductStatusChoices(models.TextChoices):
     MAINTENANCE = "MAINTENANCE", "Maintenance"
 
 class Product(models.Model):
-    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="products")
-    product_category= models.ForeignKey(ProductCategory,on_delete=models.SET_NULL,null=True,blank=True,related_name="products")
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="products")
+    product_category = models.ForeignKey(ProductCategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="products")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="products")
     product_uid = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True)
@@ -87,6 +90,23 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        if self.product_category and self.company_id:
+            if self.product_category.company_id != self.company_id:
+                raise ValidationError(
+                    {"product_category": "Product category must belong to the selected company."}
+                )
+
+        if self.warehouse and self.company_id:
+            if self.warehouse.company_id != self.company_id:
+                raise ValidationError(
+                    {"warehouse": "Warehouse must belong to the selected company."}
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
     
 
 

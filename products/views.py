@@ -18,17 +18,25 @@ from .serializers import (
     ListProductCategorySerializer,
 )
 
-# --------------------- Add Product ---------------------
+# =============================================================
+#                       ADD PRODUCT
+# =============================================================
 
 
 class ProductAddAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        serializer = ProductCreateSerializer(data=request.data)
+
+        serializer = ProductCreateSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
         serializer.is_valid(raise_exception=True)
 
         company = request.user
+
         product_uid = generate_product_uid(company)
 
         product = serializer.save(
@@ -41,19 +49,25 @@ class ProductAddAPIView(APIView):
             {
                 "success": True,
                 "message": "Product created successfully.",
-                "data": ProductCreateSerializer(product).data,
+                "data": ProductCreateSerializer(
+                    product,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
-# --------------------- Update Product ---------------------
+# =============================================================
+#                       UPDATE PRODUCT
+# =============================================================
 
 
 class ProductUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, product_uid):
+
         product = get_object_or_404(
             Product,
             product_uid=product_uid,
@@ -63,21 +77,27 @@ class ProductUpdateView(APIView):
         serializer = ProductUpdateSerializer(
             product,
             data=request.data,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
+
         product = serializer.save()
 
         return Response(
             {
                 "success": True,
                 "message": "Product updated successfully.",
-                "data": ProductUpdateSerializer(product).data,
+                "data": ProductUpdateSerializer(
+                    product,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
     def patch(self, request, product_uid):
+
         product = get_object_or_404(
             Product,
             product_uid=product_uid,
@@ -88,35 +108,45 @@ class ProductUpdateView(APIView):
             product,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
+
         product = serializer.save()
 
         return Response(
             {
                 "success": True,
                 "message": "Product updated successfully.",
-                "data": ProductUpdateSerializer(product).data,
+                "data": ProductUpdateSerializer(
+                    product,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
 
-# --------------------- List All Products ---------------------
+# =============================================================
+#                    LIST ALL PRODUCTS
+# =============================================================
 
 
 class AllProductView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+
         products = Product.objects.filter(company=request.user).select_related(
-            "product_category"
+            "product_category",
+            "warehouse",
         )
 
         serializer = ProductListSerializer(
             products,
             many=True,
+            context={"request": request},
         )
 
         return Response(
@@ -129,13 +159,16 @@ class AllProductView(APIView):
         )
 
 
-# --------------------- Delete Product ---------------------
+# =============================================================
+#                       DELETE PRODUCT
+# =============================================================
 
 
 class ProductDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, product_uid):
+
         product = get_object_or_404(
             Product,
             product_uid=product_uid,
@@ -155,20 +188,29 @@ class ProductDeleteView(APIView):
         )
 
 
-# --------------------- Product Detail ---------------------
+# =============================================================
+#                       PRODUCT DETAIL
+# =============================================================
 
 
 class ProductDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, product_uid):
+
         product = get_object_or_404(
-            Product.objects.select_related("product_category"),
+            Product.objects.select_related(
+                "product_category",
+                "warehouse",
+            ),
             product_uid=product_uid,
             company=request.user,
         )
 
-        serializer = ProductDetailSerializer(product)
+        serializer = ProductDetailSerializer(
+            product,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -180,14 +222,20 @@ class ProductDetailView(APIView):
         )
 
 
-# --------------------- Add Product Category ---------------------
+# =============================================================
+#                  ADD PRODUCT CATEGORY
+# =============================================================
 
 
 class ProductCategoryAddAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        serializer = AddProductCategorySerializer(data=request.data)
+
+        serializer = AddProductCategorySerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
         serializer.is_valid(raise_exception=True)
 
@@ -197,19 +245,25 @@ class ProductCategoryAddAPIView(APIView):
             {
                 "success": True,
                 "message": "Product category created successfully.",
-                "data": AddProductCategorySerializer(category).data,
+                "data": AddProductCategorySerializer(
+                    category,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
-# --------------------- List Product Categories ---------------------
+# =============================================================
+#                 LIST PRODUCT CATEGORIES
+# =============================================================
 
 
 class ProductCategoryListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+
         is_active = request.query_params.get(
             "is_active",
             "true",
@@ -226,6 +280,7 @@ class ProductCategoryListView(APIView):
         serializer = ListProductCategorySerializer(
             queryset,
             many=True,
+            context={"request": request},
         )
 
         return Response(
@@ -238,13 +293,16 @@ class ProductCategoryListView(APIView):
         )
 
 
-# --------------------- Delete Product Category ---------------------
+# =============================================================
+#                DELETE PRODUCT CATEGORY
+# =============================================================
 
 
 class ProductCategoryDeleteView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, id):
+
         category = get_object_or_404(
             ProductCategory,
             id=id,
@@ -266,13 +324,16 @@ class ProductCategoryDeleteView(APIView):
         )
 
 
-# --------------------- Update Product Category ---------------------
+# =============================================================
+#                UPDATE PRODUCT CATEGORY
+# =============================================================
 
 
 class ProductCategoryUpdateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, id):
+
         category = get_object_or_404(
             ProductCategory,
             id=id,
@@ -282,6 +343,7 @@ class ProductCategoryUpdateView(APIView):
         serializer = AddProductCategorySerializer(
             category,
             data=request.data,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
@@ -292,12 +354,16 @@ class ProductCategoryUpdateView(APIView):
             {
                 "success": True,
                 "message": "Product category updated successfully.",
-                "data": AddProductCategorySerializer(category).data,
+                "data": AddProductCategorySerializer(
+                    category,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
     def patch(self, request, id):
+
         category = get_object_or_404(
             ProductCategory,
             id=id,
@@ -308,6 +374,7 @@ class ProductCategoryUpdateView(APIView):
             category,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
@@ -318,7 +385,10 @@ class ProductCategoryUpdateView(APIView):
             {
                 "success": True,
                 "message": "Product category updated successfully.",
-                "data": AddProductCategorySerializer(category).data,
+                "data": AddProductCategorySerializer(
+                    category,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )

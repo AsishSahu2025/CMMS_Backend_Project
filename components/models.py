@@ -1,8 +1,9 @@
-from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import models
 from organizations.models import Company
 from products.models import Product
+from warehouses.models import Warehouse
+
 
 class ComponentCategory(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_categories")
@@ -65,7 +66,8 @@ class Component(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="components")
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="components")
-    category = models.ForeignKey(ComponentCategory, on_delete=models.PROTECT, related_name="components")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="components")
+    category = models.ForeignKey(ComponentCategory, on_delete=models.CASCADE, related_name="components")
     component_name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
     target_spec_rating = models.CharField(max_length=255, blank=True, null=True)
@@ -89,6 +91,7 @@ class Component(models.Model):
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["product"]),
+            models.Index(fields=["warehouse"]),
             models.Index(fields=["category"]),
             models.Index(fields=["component_name"]),
             models.Index(fields=["status"]),
@@ -109,12 +112,16 @@ class Component(models.Model):
                     {"product": "Product must belong to the selected company."}
                 )
 
+        if self.warehouse and self.company_id:
+            if self.warehouse.company_id != self.company_id:
+                raise ValidationError(
+                    {"warehouse": "Warehouse must belong to the selected company."}
+                )
+
         if self.category and self.company_id:
             if self.category.company_id != self.company_id:
                 raise ValidationError(
-                    {
-                        "category": "Component category must belong to the selected company."
-                    }
+                    {"category": "Component category must belong to the selected company."}
                 )
 
     def save(self, *args, **kwargs):

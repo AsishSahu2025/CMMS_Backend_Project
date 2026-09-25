@@ -9,8 +9,8 @@ from rest_framework.generics import get_object_or_404
 
 from openpyxl import Workbook
 
-from .models import Warehouse
-from .serializers import WarehouseSerializer
+from .models import Warehouse, Rack
+from .serializers import WarehouseSerializer, RackSerializer
 
 
 # =======================================================
@@ -20,7 +20,10 @@ class WarehouseCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        serializer = WarehouseSerializer(data=request.data)
+        serializer = WarehouseSerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
         serializer.is_valid(raise_exception=True)
 
@@ -30,7 +33,10 @@ class WarehouseCreateAPIView(APIView):
             {
                 "success": True,
                 "message": "Warehouse created successfully.",
-                "data": serializer.data,
+                "data": WarehouseSerializer(
+                    serializer.instance,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -44,25 +50,37 @@ class WarehouseListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        queryset = Warehouse.objects.filter(company=request.user).order_by(
-            "-created_at"
+        queryset = (
+            Warehouse.objects.filter(company=request.user)
+            .select_related(
+                "company",
+                "warehouse_type",
+            )
+            .order_by("-created_at")
         )
 
-        warehouse_status = request.query_params.get("status")
+        is_active = request.query_params.get("is_active")
 
-        if warehouse_status:
-            queryset = queryset.filter(status=warehouse_status.upper())
+        if is_active is not None:
+            if is_active.lower() == "true":
+                queryset = queryset.filter(is_active=True)
+            elif is_active.lower() == "false":
+                queryset = queryset.filter(is_active=False)
 
         search = request.query_params.get("search")
 
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search) | models.Q(address__icontains=search)
+                models.Q(name__icontains=search)
+                | models.Q(address__icontains=search)
+                | models.Q(warehouse_type__name__icontains=search)
             )
 
-        # Serialize queryset
-        serializer = WarehouseSerializer(queryset, many=True)
+        serializer = WarehouseSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -81,14 +99,19 @@ class WarehouseDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-
         warehouse = get_object_or_404(
-            Warehouse,
+            Warehouse.objects.select_related(
+                "company",
+                "warehouse_type",
+            ),
             pk=pk,
             company=request.user,
         )
 
-        serializer = WarehouseSerializer(warehouse)
+        serializer = WarehouseSerializer(
+            warehouse,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -107,7 +130,6 @@ class WarehouseUpdateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def put(self, request, pk):
-
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -117,23 +139,26 @@ class WarehouseUpdateAPIView(APIView):
         serializer = WarehouseSerializer(
             warehouse,
             data=request.data,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        warehouse = serializer.save()
 
         return Response(
             {
                 "success": True,
                 "message": "Warehouse updated successfully.",
-                "data": serializer.data,
+                "data": WarehouseSerializer(
+                    warehouse,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
     def patch(self, request, pk):
-
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -144,17 +169,21 @@ class WarehouseUpdateAPIView(APIView):
             warehouse,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        warehouse = serializer.save()
 
         return Response(
             {
                 "success": True,
                 "message": "Warehouse updated successfully.",
-                "data": serializer.data,
+                "data": WarehouseSerializer(
+                    warehouse,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -167,7 +196,6 @@ class WarehouseDeleteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-
         warehouse = get_object_or_404(
             Warehouse,
             pk=pk,
@@ -187,16 +215,19 @@ class WarehouseDeleteAPIView(APIView):
         )
 
 
-# ================================================
-#               EXPORT WAREHOUSE
-# ================================================
+# =======================================================
+#                    EXPORT WAREHOUSE
+# =======================================================
 class WarehouseExportAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        warehouses = Warehouse.objects.filter(company=request.user).order_by(
-            "-created_at"
+        warehouses = (
+            Warehouse.objects.filter(company=request.user)
+            .select_related(
+                "warehouse_type",
+            )
+            .order_by("-created_at")
         )
 
         workbook = Workbook()
@@ -221,7 +252,7 @@ class WarehouseExportAPIView(APIView):
                     warehouse.id,
                     warehouse.name,
                     warehouse.address or "",
-                    warehouse.get_warehouse_type_display(),
+                    warehouse.warehouse_type.name if warehouse.warehouse_type else "",
                     warehouse.is_active,
                     warehouse.created_at.strftime("%Y-%m-%d %H:%M:%S"),
                     warehouse.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
@@ -234,9 +265,15 @@ class WarehouseExportAPIView(APIView):
 
             for cell in column:
                 if cell.value is not None:
-                    max_length = max(max_length, len(str(cell.value)))
+                    max_length = max(
+                        max_length,
+                        len(str(cell.value)),
+                    )
 
-            worksheet.column_dimensions[column_letter].width = min(max_length + 2, 40)
+            worksheet.column_dimensions[column_letter].width = min(
+                max_length + 2,
+                40,
+            )
 
         response = HttpResponse(
             content_type=(
@@ -249,3 +286,212 @@ class WarehouseExportAPIView(APIView):
         workbook.save(response)
 
         return response
+
+
+# =============================================================
+#                         CREATE RACK
+# =============================================================
+class RackCreateAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = RackSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        rack = serializer.save(
+            company=request.user,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Rack created successfully.",
+                "data": RackSerializer(
+                    rack,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# =============================================================
+#                          LIST RACKS
+# =============================================================
+class RackListAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            Rack.objects.filter(company=request.user)
+            .select_related(
+                "company",
+                "warehouse",
+            )
+            .order_by("name")
+        )
+
+        warehouse = request.query_params.get("warehouse")
+
+        if warehouse:
+            queryset = queryset.filter(warehouse_id=warehouse)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            if is_active.lower() == "true":
+                queryset = queryset.filter(is_active=True)
+            elif is_active.lower() == "false":
+                queryset = queryset.filter(is_active=False)
+
+        search = request.query_params.get("search")
+
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+                | models.Q(warehouse__name__icontains=search)
+            )
+
+        serializer = RackSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Racks retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                        RETRIEVE RACK
+# =============================================================
+class RackRetrieveAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        rack = get_object_or_404(
+            Rack.objects.select_related(
+                "company",
+                "warehouse",
+            ),
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = RackSerializer(
+            rack,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Rack details retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                         UPDATE RACK
+# =============================================================
+class RackUpdateAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, pk):
+        rack = get_object_or_404(
+            Rack,
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = RackSerializer(
+            rack,
+            data=request.data,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        rack = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Rack updated successfully.",
+                "data": RackSerializer(
+                    rack,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+        rack = get_object_or_404(
+            Rack,
+            pk=pk,
+            company=request.user,
+        )
+
+        serializer = RackSerializer(
+            rack,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        rack = serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Rack updated successfully.",
+                "data": RackSerializer(
+                    rack,
+                    context={"request": request},
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+#                         DELETE RACK
+# =============================================================
+class RackDeleteAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        rack = get_object_or_404(
+            Rack,
+            pk=pk,
+            company=request.user,
+        )
+
+        rack_name = rack.name
+
+        rack.delete()
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Rack '{rack_name}' deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )

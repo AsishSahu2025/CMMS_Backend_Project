@@ -29,6 +29,7 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
 # =====================================================
 #                   COMPONENTS ADMIN
 # =====================================================
+
 @admin.register(Component)
 class ComponentAdmin(admin.ModelAdmin):
     list_display = (
@@ -36,6 +37,7 @@ class ComponentAdmin(admin.ModelAdmin):
         "component_name",
         "category",
         "product",
+        "warehouse",
         "responsible_engineer",
         "target_completion",
         "priority",
@@ -48,11 +50,14 @@ class ComponentAdmin(admin.ModelAdmin):
         "component_name",
         "responsible_engineer",
         "description",
+        "warehouse__name",
     )
 
     list_filter = (
         "company",
         "product",
+        "warehouse",
+        "category",
         "priority",
         "status",
         "is_active",
@@ -62,6 +67,8 @@ class ComponentAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "product",
+        "warehouse",
+        "category",
     )
 
     ordering = (
@@ -80,6 +87,8 @@ class ComponentAdmin(admin.ModelAdmin):
                 "fields": (
                     "company",
                     "product",
+                    "warehouse",
+                    "category",
                     "component_name",
                     "description",
                 )

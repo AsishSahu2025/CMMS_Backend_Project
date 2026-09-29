@@ -11,6 +11,7 @@ from organizations.authentication import CustomJWTAuthentication
 from .models import (
     ComponentCategory,
     Component,
+    ComponentWarehouseStock,
 )
 
 from .serializers import (
@@ -27,12 +28,13 @@ from bom.serializers import BOMSerializer
 
 
 class BaseAPIView(APIView):
+
     authentication_classes = [CustomJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
 
 # ===============================================================
-#                 COMPONENT CATEGORY CREATE
+# COMPONENT CATEGORY CREATE
 # ===============================================================
 
 
@@ -40,7 +42,10 @@ class ComponentCategoryCreateAPIView(BaseAPIView):
 
     def post(self, request):
 
-        serializer = ComponentCategorySerializer(data=request.data)
+        serializer = ComponentCategorySerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
         serializer.is_valid(raise_exception=True)
 
@@ -57,7 +62,7 @@ class ComponentCategoryCreateAPIView(BaseAPIView):
 
 
 # ===============================================================
-#      COMPONENT CATEGORY LIST - FILTER + SEARCH + ORDERING
+# COMPONENT CATEGORY LIST - FILTER + SEARCH + ORDERING
 # ===============================================================
 
 
@@ -106,22 +111,21 @@ class ComponentCategoryListAPIView(BaseAPIView):
                 field_name = field.lstrip("-")
 
                 if field_name in allowed_ordering_fields:
-
                     valid_ordering_fields.append(field)
 
             if valid_ordering_fields:
-
                 queryset = queryset.order_by(*valid_ordering_fields)
-
             else:
-
                 queryset = queryset.order_by("name")
 
         else:
-
             queryset = queryset.order_by("name")
 
-        serializer = ComponentCategorySerializer(queryset, many=True)
+        serializer = ComponentCategorySerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -134,7 +138,7 @@ class ComponentCategoryListAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                 COMPONENT CATEGORY RETRIEVE
+# COMPONENT CATEGORY RETRIEVE
 # ===============================================================
 
 
@@ -148,7 +152,10 @@ class ComponentCategoryRetrieveAPIView(BaseAPIView):
             company=request.user,
         )
 
-        serializer = ComponentCategorySerializer(category)
+        serializer = ComponentCategorySerializer(
+            category,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -161,7 +168,7 @@ class ComponentCategoryRetrieveAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                 COMPONENT CATEGORY UPDATE
+# COMPONENT CATEGORY UPDATE
 # ===============================================================
 
 
@@ -178,11 +185,12 @@ class ComponentCategoryUpdateAPIView(BaseAPIView):
         serializer = ComponentCategorySerializer(
             category,
             data=request.data,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -205,11 +213,12 @@ class ComponentCategoryUpdateAPIView(BaseAPIView):
             category,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -222,7 +231,7 @@ class ComponentCategoryUpdateAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                 COMPONENT CATEGORY DELETE
+# COMPONENT CATEGORY DELETE
 # ===============================================================
 
 
@@ -236,11 +245,7 @@ class ComponentCategoryDeleteAPIView(BaseAPIView):
             company=request.user,
         )
 
-        category_name = getattr(
-            category,
-            "name",
-            str(category),
-        )
+        category_name = category.name
 
         category.delete()
 
@@ -256,7 +261,7 @@ class ComponentCategoryDeleteAPIView(BaseAPIView):
 
 
 # ===============================================================
-#         COMPONENT CREATE - COMPONENT + BOM TRANSACTION
+# COMPONENT CREATE - COMPONENT + STOCK + BOM TRANSACTION
 # ===============================================================
 
 
@@ -272,7 +277,100 @@ class ComponentCreateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
+        stock_quantity = request.data.get(
+            "stock_quantity",
+            0,
+        )
+
+        reserved_quantity = request.data.get(
+            "reserved_quantity",
+            0,
+        )
+
+        try:
+            stock_quantity = int(stock_quantity)
+        except (TypeError, ValueError):
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Stock quantity must be a valid number.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            reserved_quantity = int(reserved_quantity)
+        except (TypeError, ValueError):
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("Reserved quantity must be a valid number."),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if stock_quantity < 0:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Stock quantity cannot be negative.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if reserved_quantity < 0:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("Reserved quantity cannot be negative."),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if reserved_quantity > stock_quantity:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Reserved quantity cannot be greater " "than stock quantity."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         component = serializer.save(company=request.user)
+
+        if (stock_quantity > 0 or reserved_quantity > 0) and not component.warehouse:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Warehouse is required when stock "
+                        "or reserved quantity is greater than zero."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        stock = None
+
+        if component.warehouse:
+
+            stock = ComponentWarehouseStock.objects.create(
+                component=component,
+                warehouse=component.warehouse,
+                department=component.department,
+                rack=component.rack,
+                shelf=component.shelf,
+                quantity=stock_quantity,
+                reserved_quantity=reserved_quantity,
+            )
 
         bom_name = request.data.get(
             "bom_name",
@@ -296,6 +394,17 @@ class ComponentCreateAPIView(BaseAPIView):
 
         response_data = serializer.data
 
+        response_data["stock"] = {
+            "id": stock.id if stock else None,
+            "warehouse": stock.warehouse_id if stock else None,
+            "department": stock.department_id if stock else None,
+            "rack": stock.rack_id if stock else None,
+            "shelf": stock.shelf_id if stock else None,
+            "quantity": stock.quantity if stock else 0,
+            "reserved_quantity": (stock.reserved_quantity if stock else 0),
+            "available_quantity": (stock.available_quantity if stock else 0),
+        }
+
         response_data["bom"] = {
             "id": bom.id,
             "bom_name": bom.bom_name,
@@ -304,7 +413,11 @@ class ComponentCreateAPIView(BaseAPIView):
             "quantity": bom.quantity,
             "unit": bom.unit,
             "unit_cost": bom.unit_cost,
-            "total_cost": getattr(bom, "total_cost", None),
+            "total_cost": getattr(
+                bom,
+                "total_cost",
+                None,
+            ),
             "supplier": bom.supplier,
             "lead_time": bom.lead_time,
             "remarks": bom.remarks,
@@ -314,7 +427,7 @@ class ComponentCreateAPIView(BaseAPIView):
         return Response(
             {
                 "success": True,
-                "message": "Component and BOM created successfully.",
+                "message": ("Component, stock and BOM " "created successfully."),
                 "data": response_data,
             },
             status=status.HTTP_201_CREATED,
@@ -322,7 +435,7 @@ class ComponentCreateAPIView(BaseAPIView):
 
 
 # ===============================================================
-#        COMPONENT LIST - FILTER + SEARCH + ORDERING
+# COMPONENT LIST - FILTER + SEARCH + ORDERING
 # ===============================================================
 
 
@@ -335,6 +448,9 @@ class ComponentListAPIView(BaseAPIView):
             "product",
             "category",
             "warehouse",
+            "department",
+            "rack",
+            "shelf",
         )
 
         product = request.query_params.get("product")
@@ -351,6 +467,21 @@ class ComponentListAPIView(BaseAPIView):
 
         if warehouse:
             queryset = queryset.filter(warehouse_id=warehouse)
+
+        department = request.query_params.get("department")
+
+        if department:
+            queryset = queryset.filter(department_id=department)
+
+        rack = request.query_params.get("rack")
+
+        if rack:
+            queryset = queryset.filter(rack_id=rack)
+
+        shelf = request.query_params.get("shelf")
+
+        if shelf:
+            queryset = queryset.filter(shelf_id=shelf)
 
         priority = request.query_params.get("priority")
 
@@ -381,6 +512,9 @@ class ComponentListAPIView(BaseAPIView):
                 | models.Q(responsible_engineer__icontains=search)
                 | models.Q(description__icontains=search)
                 | models.Q(warehouse__name__icontains=search)
+                | models.Q(department__name__icontains=search)
+                | models.Q(rack__name__icontains=search)
+                | models.Q(shelf__name__icontains=search)
                 | models.Q(product__name__icontains=search)
                 | models.Q(category__name__icontains=search)
             )
@@ -406,7 +540,6 @@ class ComponentListAPIView(BaseAPIView):
                 field_name = field.lstrip("-")
 
                 if field_name in allowed_ordering_fields:
-
                     valid_ordering_fields.append(field)
 
             if valid_ordering_fields:
@@ -438,7 +571,7 @@ class ComponentListAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                     COMPONENT RETRIEVE
+# COMPONENT RETRIEVE
 # ===============================================================
 
 
@@ -452,6 +585,9 @@ class ComponentRetrieveAPIView(BaseAPIView):
                 "product",
                 "category",
                 "warehouse",
+                "department",
+                "rack",
+                "shelf",
             ),
             pk=pk,
             company=request.user,
@@ -473,7 +609,7 @@ class ComponentRetrieveAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                     COMPONENT UPDATE
+# COMPONENT UPDATE
 # ===============================================================
 
 
@@ -487,6 +623,9 @@ class ComponentUpdateAPIView(BaseAPIView):
                 "product",
                 "category",
                 "warehouse",
+                "department",
+                "rack",
+                "shelf",
             ),
             pk=pk,
             company=request.user,
@@ -500,7 +639,7 @@ class ComponentUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -519,6 +658,9 @@ class ComponentUpdateAPIView(BaseAPIView):
                 "product",
                 "category",
                 "warehouse",
+                "department",
+                "rack",
+                "shelf",
             ),
             pk=pk,
             company=request.user,
@@ -533,7 +675,7 @@ class ComponentUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -546,7 +688,7 @@ class ComponentUpdateAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                     COMPONENT DELETE
+# COMPONENT DELETE
 # ===============================================================
 
 
@@ -574,7 +716,7 @@ class ComponentDeleteAPIView(BaseAPIView):
 
 
 # ===============================================================
-#           BOM LIST - FILTER + SEARCH + ORDERING
+# BOM LIST - FILTER + SEARCH + ORDERING
 # ===============================================================
 
 
@@ -590,6 +732,7 @@ class BOMListAPIView(BaseAPIView):
         component = request.query_params.get("component")
 
         if component:
+
             queryset = queryset.filter(component_id=component)
 
         is_active = request.query_params.get("is_active")
@@ -611,6 +754,7 @@ class BOMListAPIView(BaseAPIView):
                 | models.Q(part_number__icontains=search)
                 | models.Q(manufacturer__icontains=search)
                 | models.Q(supplier__icontains=search)
+                | models.Q(component__component_name__icontains=search)
             )
 
         ordering = request.query_params.get("ordering")
@@ -633,7 +777,6 @@ class BOMListAPIView(BaseAPIView):
                 field_name = field.lstrip("-")
 
                 if field_name in allowed_ordering_fields:
-
                     valid_ordering_fields.append(field)
 
             if valid_ordering_fields:
@@ -664,7 +807,7 @@ class BOMListAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                       BOM RETRIEVE
+# BOM RETRIEVE
 # ===============================================================
 
 
@@ -694,7 +837,7 @@ class BOMRetrieveAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                       BOM UPDATE
+# BOM UPDATE
 # ===============================================================
 
 
@@ -718,7 +861,7 @@ class BOMUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -748,7 +891,7 @@ class BOMUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save()
+        serializer.save(company=request.user)
 
         return Response(
             {
@@ -761,7 +904,7 @@ class BOMUpdateAPIView(BaseAPIView):
 
 
 # ===============================================================
-#                       BOM DELETE
+# BOM DELETE
 # ===============================================================
 
 

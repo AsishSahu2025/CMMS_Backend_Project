@@ -1,3 +1,5 @@
+from django.db import models
+
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,12 +11,10 @@ from .utils import generate_product_uid
 
 from .serializers import (
     ProductCreateSerializer,
-    ProductDeleteSerializer,
     ProductUpdateSerializer,
     ProductListSerializer,
     ProductDetailSerializer,
     AddProductCategorySerializer,
-    ProductCategoryDeleteSerializer,
     ListProductCategorySerializer,
 )
 
@@ -24,6 +24,7 @@ from .serializers import (
 
 
 class ProductAddAPIView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -40,7 +41,6 @@ class ProductAddAPIView(APIView):
         product_uid = generate_product_uid(company)
 
         product = serializer.save(
-            company=company,
             product_uid=product_uid,
             status=StatusChoices.IN_DEVELOPMENT,
         )
@@ -64,6 +64,7 @@ class ProductAddAPIView(APIView):
 
 
 class ProductUpdateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def put(self, request, product_uid):
@@ -134,6 +135,7 @@ class ProductUpdateView(APIView):
 
 
 class AllProductView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -141,7 +143,111 @@ class AllProductView(APIView):
         products = Product.objects.filter(company=request.user).select_related(
             "product_category",
             "warehouse",
+            "department",
+            "rack",
+            "shelf",
         )
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+
+            if is_active.lower() == "true":
+
+                products = products.filter(is_active=True)
+
+            elif is_active.lower() == "false":
+
+                products = products.filter(is_active=False)
+
+        product_lifecycle_status = request.query_params.get("status")
+
+        if product_lifecycle_status:
+
+            products = products.filter(status__iexact=product_lifecycle_status)
+
+        product_status = request.query_params.get("product_status")
+
+        if product_status:
+
+            products = products.filter(product_status__iexact=product_status)
+
+        warehouse = request.query_params.get("warehouse")
+
+        if warehouse:
+
+            products = products.filter(warehouse_id=warehouse)
+
+        department = request.query_params.get("department")
+
+        if department:
+
+            products = products.filter(department_id=department)
+
+        rack = request.query_params.get("rack")
+
+        if rack:
+
+            products = products.filter(rack_id=rack)
+
+        shelf = request.query_params.get("shelf")
+
+        if shelf:
+
+            products = products.filter(shelf_id=shelf)
+
+        product_category = request.query_params.get("product_category")
+
+        if product_category:
+
+            products = products.filter(product_category_id=product_category)
+
+        lifecycle_stage = request.query_params.get("lifecycle_stage")
+
+        if lifecycle_stage:
+
+            products = products.filter(lifecycle_stage__iexact=lifecycle_stage)
+
+        current_trl = request.query_params.get("current_trl")
+
+        if current_trl:
+
+            products = products.filter(current_trl__iexact=current_trl)
+
+        search = request.query_params.get("search")
+
+        if search:
+
+            products = products.filter(
+                models.Q(name__icontains=search)
+                | models.Q(product_uid__icontains=search)
+                | models.Q(sku__icontains=search)
+                | models.Q(qr_code__icontains=search)
+                | models.Q(lead_engineer__icontains=search)
+                | models.Q(project_name__icontains=search)
+            )
+
+        ordering = request.query_params.get(
+            "ordering",
+            "-created_at",
+        )
+
+        allowed_ordering = [
+            "name",
+            "-name",
+            "created_at",
+            "-created_at",
+            "price",
+            "-price",
+        ]
+
+        if ordering in allowed_ordering:
+
+            products = products.order_by(ordering)
+
+        else:
+
+            products = products.order_by("-created_at")
 
         serializer = ProductListSerializer(
             products,
@@ -165,6 +271,7 @@ class AllProductView(APIView):
 
 
 class ProductDeleteView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, product_uid):
@@ -181,8 +288,8 @@ class ProductDeleteView(APIView):
 
         return Response(
             {
-                "status": True,
-                "message": f"Product '{product_name}' deleted successfully.",
+                "success": True,
+                "message": (f"Product '{product_name}' " "deleted successfully."),
             },
             status=status.HTTP_200_OK,
         )
@@ -194,6 +301,7 @@ class ProductDeleteView(APIView):
 
 
 class ProductDetailView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request, product_uid):
@@ -202,6 +310,9 @@ class ProductDetailView(APIView):
             Product.objects.select_related(
                 "product_category",
                 "warehouse",
+                "department",
+                "rack",
+                "shelf",
             ),
             product_uid=product_uid,
             company=request.user,
@@ -215,7 +326,7 @@ class ProductDetailView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product details retrieved successfully.",
+                "message": ("Product details retrieved successfully."),
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -228,6 +339,7 @@ class ProductDetailView(APIView):
 
 
 class ProductCategoryAddAPIView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -244,7 +356,7 @@ class ProductCategoryAddAPIView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product category created successfully.",
+                "message": ("Product category created successfully."),
                 "data": AddProductCategorySerializer(
                     category,
                     context={"request": request},
@@ -260,6 +372,7 @@ class ProductCategoryAddAPIView(APIView):
 
 
 class ProductCategoryListView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -270,6 +383,7 @@ class ProductCategoryListView(APIView):
         )
 
         if isinstance(is_active, str):
+
             is_active = is_active.lower() == "true"
 
         queryset = ProductCategory.objects.filter(
@@ -286,7 +400,7 @@ class ProductCategoryListView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product categories retrieved successfully.",
+                "message": ("Product categories retrieved successfully."),
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -299,6 +413,7 @@ class ProductCategoryListView(APIView):
 
 
 class ProductCategoryDeleteView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, id):
@@ -315,7 +430,7 @@ class ProductCategoryDeleteView(APIView):
 
         return Response(
             {
-                "status": True,
+                "success": True,
                 "message": (
                     f"Product Category '{category_name}' " "deleted successfully."
                 ),
@@ -330,6 +445,7 @@ class ProductCategoryDeleteView(APIView):
 
 
 class ProductCategoryUpdateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def put(self, request, id):
@@ -353,7 +469,7 @@ class ProductCategoryUpdateView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product category updated successfully.",
+                "message": ("Product category updated successfully."),
                 "data": AddProductCategorySerializer(
                     category,
                     context={"request": request},
@@ -384,7 +500,7 @@ class ProductCategoryUpdateView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product category updated successfully.",
+                "message": ("Product category updated successfully."),
                 "data": AddProductCategorySerializer(
                     category,
                     context={"request": request},

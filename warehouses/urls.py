@@ -17,6 +17,11 @@ from .views import (
     RackRetrieveAPIView,
     RackUpdateAPIView,
     RackDeleteAPIView,
+    ShelfCreateAPIView,
+    ShelfListAPIView,
+    ShelfRetrieveAPIView,
+    ShelfUpdateAPIView,
+    ShelfDeleteAPIView,
 )
 
 
@@ -48,4 +53,13 @@ urlpatterns = [
     path("rack/<int:pk>/", RackRetrieveAPIView.as_view(), name="rack-retrieve"),
     path("rack/update/<int:pk>/", RackUpdateAPIView.as_view(), name="rack-update"),
     path("rack/delete/<int:pk>/", RackDeleteAPIView.as_view(), name="rack-delete"),
+
+    # =======================================================
+    #                          SHELVES
+    # =======================================================
+    path("shelf/create/", ShelfCreateAPIView.as_view(), name="shelf-create"),
+    path("shelf/list/", ShelfListAPIView.as_view(), name="shelf-list"),
+    path("shelf/<int:pk>/", ShelfRetrieveAPIView.as_view(), name="shelf-retrieve"),
+    path("shelf/update/<int:pk>/", ShelfUpdateAPIView.as_view(), name="shelf-update"),
+    path("shelf/delete/<int:pk>/", ShelfDeleteAPIView.as_view(), name="shelf-delete"),
 ]

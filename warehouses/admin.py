@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Warehouse, WarehouseDepartment, WarehouseType, Rack
+from .models import Warehouse, WarehouseDepartment, WarehouseType, Rack, Shelf
 
 
 # =======================================================
@@ -12,7 +12,6 @@ class WarehouseTypeAdmin(admin.ModelAdmin):
         "id",
         "company",
         "name",
-        "description",
         "is_active",
         "created_at",
         "updated_at",
@@ -49,8 +48,10 @@ class WarehouseAdmin(admin.ModelAdmin):
         "id",
         "company",
         "name",
+        "code",
         "warehouse_type",
         "address",
+        "capacity",
         "is_active",
         "created_at",
         "updated_at",
@@ -58,6 +59,7 @@ class WarehouseAdmin(admin.ModelAdmin):
 
     search_fields = (
         "name",
+        "code",
         "address",
         "warehouse_type__name",
         "company__company_name",
@@ -94,7 +96,7 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
         "id",
         "warehouse",
         "name",
-        "description",
+        "code",
         "is_active",
         "created_at",
         "updated_at",
@@ -102,6 +104,7 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
 
     search_fields = (
         "name",
+        "code",
         "description",
         "warehouse__name",
     )
@@ -123,11 +126,9 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
         "updated_at",
     )
 
-    autocomplete_fields = (
-        "warehouse",
-    )
+    autocomplete_fields = ("warehouse",)
 
-    
+
 # =======================================================
 #                       RACK ADMIN
 # =======================================================
@@ -138,9 +139,10 @@ class RackAdmin(admin.ModelAdmin):
         "id",
         "company",
         "warehouse",
+        "department",
         "name",
         "code",
-        "description",
+        "capacity",
         "is_active",
         "created_at",
         "updated_at",
@@ -151,12 +153,14 @@ class RackAdmin(admin.ModelAdmin):
         "code",
         "description",
         "warehouse__name",
+        "department__name",
         "company__company_name",
     )
 
     list_filter = (
         "company",
         "warehouse",
+        "department",
         "is_active",
         "created_at",
         "updated_at",
@@ -175,4 +179,56 @@ class RackAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "warehouse",
+        "department",
+    )
+
+
+# =======================================================
+#                       SHELF ADMIN
+# =======================================================
+@admin.register(Shelf)
+class ShelfAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "company",
+        "rack",
+        "name",
+        "code",
+        "capacity",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    search_fields = (
+        "name",
+        "code",
+        "description",
+        "rack__name",
+        "rack__code",
+        "company__company_name",
+    )
+
+    list_filter = (
+        "company",
+        "rack",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    ordering = (
+        "rack",
+        "name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+
+    autocomplete_fields = (
+        "company",
+        "rack",
     )

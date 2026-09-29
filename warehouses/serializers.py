@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Warehouse, WarehouseDepartment, Rack
+from .models import Warehouse, WarehouseDepartment, Rack, Shelf
 
 
 # =============================================================
@@ -62,7 +62,6 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WarehouseDepartment
-
         fields = "__all__"
 
         read_only_fields = [
@@ -73,7 +72,6 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
 
         request = self.context["request"]
-
         company = request.user
 
         warehouse = attrs.get(
@@ -81,17 +79,14 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
             self.instance.warehouse if self.instance else None,
         )
 
-        if warehouse:
-
-            if warehouse.company_id != company.id:
-
-                raise serializers.ValidationError(
-                    {
-                        "warehouse": "Invalid warehouse. "
-                        "The selected warehouse does not "
-                        "belong to your company."
-                    }
-                )
+        if warehouse and warehouse.company_id != company.id:
+            raise serializers.ValidationError(
+                {
+                    "warehouse": "Invalid warehouse. "
+                    "The selected warehouse does not "
+                    "belong to your company."
+                }
+            )
 
         name = attrs.get(
             "name",
@@ -99,19 +94,15 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
         )
 
         if warehouse and name:
-
             queryset = WarehouseDepartment.objects.filter(
                 warehouse=warehouse,
                 name__iexact=name,
             )
 
-            # Exclude current object during UPDATE
             if self.instance:
-
                 queryset = queryset.exclude(pk=self.instance.pk)
 
             if queryset.exists():
-
                 raise serializers.ValidationError(
                     {
                         "name": "This department already exists "
@@ -137,9 +128,14 @@ class RackSerializer(serializers.ModelSerializer):
         read_only=True,
     )
 
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+        allow_null=True,
+    )
+
     class Meta:
         model = Rack
-
         fields = "__all__"
 
         read_only_fields = [
@@ -157,11 +153,19 @@ class RackSerializer(serializers.ModelSerializer):
             self.instance.warehouse if self.instance else None,
         )
 
-        if warehouse:
+        department = attrs.get(
+            "department",
+            self.instance.department if self.instance else None,
+        )
 
-            if warehouse.company_id != company.id:
+        if warehouse and warehouse.company_id != company.id:
+            raise serializers.ValidationError({"warehouse": "Invalid warehouse."})
 
-                raise serializers.ValidationError({"warehouse": "Invalid warehouse."})
+        if department and warehouse:
+            if department.warehouse_id != warehouse.id:
+                raise serializers.ValidationError(
+                    {"department": "Department must belong to the selected warehouse."}
+                )
 
         code = attrs.get(
             "code",
@@ -169,22 +173,86 @@ class RackSerializer(serializers.ModelSerializer):
         )
 
         if warehouse and code:
-
             queryset = Rack.objects.filter(
                 warehouse=warehouse,
                 code__iexact=code,
             )
 
             if self.instance:
-
                 queryset = queryset.exclude(pk=self.instance.pk)
 
             if queryset.exists():
-
                 raise serializers.ValidationError(
                     {
                         "code": "A rack with this code already "
                         "exists in the selected warehouse."
+                    }
+                )
+
+        return attrs
+
+
+# =============================================================
+#                       SHELF SERIALIZER
+# =============================================================
+class ShelfSerializer(serializers.ModelSerializer):
+
+    company_name = serializers.CharField(
+        source="company.company_name",
+        read_only=True,
+    )
+
+    rack_name = serializers.CharField(
+        source="rack.name",
+        read_only=True,
+    )
+
+    rack_code = serializers.CharField(
+        source="rack.code",
+        read_only=True,
+    )
+
+    class Meta:
+        model = Shelf
+        fields = "__all__"
+
+        read_only_fields = [
+            "company",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate(self, attrs):
+
+        company = self.context["request"].user
+
+        rack = attrs.get(
+            "rack",
+            self.instance.rack if self.instance else None,
+        )
+
+        if rack and rack.company_id != company.id:
+            raise serializers.ValidationError({"rack": "Invalid rack."})
+
+        code = attrs.get(
+            "code",
+            self.instance.code if self.instance else None,
+        )
+
+        if rack and code:
+            queryset = Shelf.objects.filter(
+                rack=rack,
+                code__iexact=code,
+            )
+
+            if self.instance:
+                queryset = queryset.exclude(pk=self.instance.pk)
+
+            if queryset.exists():
+                raise serializers.ValidationError(
+                    {
+                        "code": "A shelf with this code already "
+                        "exists in the selected rack."
                     }
                 )
 

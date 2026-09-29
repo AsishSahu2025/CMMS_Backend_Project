@@ -1,8 +1,9 @@
 from django.core.exceptions import ValidationError
 from django.db import models
+
 from organizations.models import Company
 from products.models import Product
-from warehouses.models import Warehouse
+from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
 
 
 class ComponentCategory(models.Model):
@@ -19,11 +20,12 @@ class ComponentCategory(models.Model):
         ordering = ["name"]
         constraints = [
             models.UniqueConstraint(
-                fields=["company", "name"], name="unique_component_category_per_company"
+                fields=["company", "name"],
+                name="unique_component_category_per_company"
             ),
             models.UniqueConstraint(
                 fields=["company", "code"],
-                name="unique_component_category_code_per_company",
+                name="unique_component_category_code_per_company"
             ),
         ]
 
@@ -33,19 +35,22 @@ class ComponentCategory(models.Model):
     def save(self, *args, **kwargs):
         if not self.code:
             prefix = self.name.upper().replace(" ", "")[:4]
+
             last_category = (
-                ComponentCategory.objects.filter(
-                    company=self.company, code__startswith=prefix
-                )
+                ComponentCategory.objects
+                .filter(company=self.company, code__startswith=prefix)
                 .order_by("-id")
                 .first()
             )
+
             if last_category:
                 last_number = int(last_category.code.split("-")[-1])
                 new_number = last_number + 1
             else:
                 new_number = 1
+
             self.code = f"{prefix}-{new_number:03d}"
+
         super().save(*args, **kwargs)
 
 
@@ -66,7 +71,12 @@ class Component(models.Model):
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="components")
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="components")
+
     warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="components")
+    department = models.ForeignKey(WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="components")
+    rack = models.ForeignKey(Rack, on_delete=models.SET_NULL, null=True, blank=True, related_name="components")
+    shelf = models.ForeignKey(Shelf, on_delete=models.SET_NULL, null=True, blank=True, related_name="components")
+
     category = models.ForeignKey(ComponentCategory, on_delete=models.CASCADE, related_name="components")
     component_name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
@@ -82,16 +92,21 @@ class Component(models.Model):
     class Meta:
         db_table = "components"
         ordering = ["component_name"]
+
         constraints = [
             models.UniqueConstraint(
                 fields=["product", "category", "component_name"],
-                name="unique_component_per_product_category",
+                name="unique_component_per_product_category"
             )
         ]
+
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["product"]),
             models.Index(fields=["warehouse"]),
+            models.Index(fields=["department"]),
+            models.Index(fields=["rack"]),
+            models.Index(fields=["shelf"]),
             models.Index(fields=["category"]),
             models.Index(fields=["component_name"]),
             models.Index(fields=["status"]),
@@ -106,23 +121,154 @@ class Component(models.Model):
         return self.component_name
 
     def clean(self):
-        if self.product and self.company_id:
+
+        # Company validation
+        if self.product_id and self.company_id:
             if self.product.company_id != self.company_id:
-                raise ValidationError(
-                    {"product": "Product must belong to the selected company."}
-                )
+                raise ValidationError({
+                    "product": "Product must belong to the selected company."
+                })
 
-        if self.warehouse and self.company_id:
+        if self.warehouse_id and self.company_id:
             if self.warehouse.company_id != self.company_id:
-                raise ValidationError(
-                    {"warehouse": "Warehouse must belong to the selected company."}
-                )
+                raise ValidationError({
+                    "warehouse": "Warehouse must belong to the selected company."
+                })
 
-        if self.category and self.company_id:
+        if self.category_id and self.company_id:
             if self.category.company_id != self.company_id:
-                raise ValidationError(
-                    {"category": "Component category must belong to the selected company."}
-                )
+                raise ValidationError({
+                    "category": "Component category must belong to the selected company."
+                })
+
+        # Department validation
+        if self.department_id:
+            if not self.warehouse_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse is required when department is selected."
+                })
+
+            if self.department.warehouse_id != self.warehouse_id:
+                raise ValidationError({
+                    "department": "Department must belong to the selected warehouse."
+                })
+
+        # Rack validation
+        if self.rack_id:
+            if not self.warehouse_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse is required when rack is selected."
+                })
+
+            if self.rack.warehouse_id != self.warehouse_id:
+                raise ValidationError({
+                    "rack": "Rack must belong to the selected warehouse."
+                })
+
+        # Shelf validation
+        if self.shelf_id:
+            if not self.rack_id:
+                raise ValidationError({
+                    "rack": "Rack is required when shelf is selected."
+                })
+
+            if self.shelf.rack_id != self.rack_id:
+                raise ValidationError({
+                    "shelf": "Shelf must belong to the selected rack."
+                })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+class ComponentWarehouseStock(models.Model):
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="warehouse_stocks")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="component_stocks")
+    department = models.ForeignKey(WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    rack = models.ForeignKey(Rack, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    shelf = models.ForeignKey(Shelf, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    quantity = models.PositiveIntegerField(default=0)
+    reserved_quantity = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "component_warehouse_stock"
+        ordering = ["-created_at"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["component", "warehouse"],
+                name="unique_component_warehouse_stock"
+            )
+        ]
+
+        indexes = [
+            models.Index(fields=["component"]),
+            models.Index(fields=["warehouse"]),
+            models.Index(fields=["department"]),
+            models.Index(fields=["rack"]),
+            models.Index(fields=["shelf"]),
+        ]
+
+    def __str__(self):
+        return f"{self.component.component_name} - {self.warehouse.name}"
+
+    @property
+    def available_quantity(self):
+        return self.quantity - self.reserved_quantity
+
+    def clean(self):
+
+        # Component and warehouse company validation
+        if self.component_id and self.warehouse_id:
+            if self.component.company_id != self.warehouse.company_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse must belong to the same company as the component."
+                })
+
+        # Department validation
+        if self.department_id:
+            if not self.warehouse_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse is required when department is selected."
+                })
+
+            if self.department.warehouse_id != self.warehouse_id:
+                raise ValidationError({
+                    "department": "Department must belong to the selected warehouse."
+                })
+
+        # Rack validation
+        if self.rack_id:
+            if not self.warehouse_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse is required when rack is selected."
+                })
+
+            if self.rack.warehouse_id != self.warehouse_id:
+                raise ValidationError({
+                    "rack": "Rack must belong to the selected warehouse."
+                })
+
+        # Shelf validation
+        if self.shelf_id:
+            if not self.rack_id:
+                raise ValidationError({
+                    "rack": "Rack is required when shelf is selected."
+                })
+
+            if self.shelf.rack_id != self.rack_id:
+                raise ValidationError({
+                    "shelf": "Shelf must belong to the selected rack."
+                })
+
+        # Reserved quantity validation
+        if self.reserved_quantity > self.quantity:
+            raise ValidationError({
+                "reserved_quantity": "Reserved quantity cannot be greater than quantity."
+            })
 
     def save(self, *args, **kwargs):
         self.full_clean()

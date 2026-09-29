@@ -8,6 +8,7 @@ from .views import (
     ComponentCreateAPIView,
     ComponentListAPIView,
     ComponentRetrieveAPIView,
+    ComponentStockTransferAPIView,
     ComponentUpdateAPIView,
     ComponentDeleteAPIView,
 )
@@ -29,4 +30,9 @@ urlpatterns = [
     path("<int:pk>/",ComponentRetrieveAPIView.as_view()),
     path("update/<int:pk>/",ComponentUpdateAPIView.as_view()),
     path("delete/<int:pk>/",ComponentDeleteAPIView.as_view()),
+
+    # ===============================================================
+    #               COMPONENST STOCK TRANSFER
+    # ===============================================================
+    path("stock-transfer/", ComponentStockTransferAPIView.as_view(),),
 ]

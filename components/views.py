@@ -11,12 +11,14 @@ from organizations.authentication import CustomJWTAuthentication
 from .models import (
     ComponentCategory,
     Component,
+    ComponentStockMovement,
     ComponentWarehouseStock,
 )
 
 from .serializers import (
     ComponentCategorySerializer,
     ComponentSerializer,
+    ComponentStockTransferSerializer,
 )
 
 from bom.models import BOM
@@ -926,6 +928,121 @@ class BOMDeleteAPIView(BaseAPIView):
             {
                 "success": True,
                 "message": (f"BOM '{bom_name}' " "deleted successfully."),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# =================================================
+#           COMPONENST STOCK TRANSFER
+# =================================================
+class ComponentStockTransferAPIView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        serializer = ComponentStockTransferSerializer(
+            data=request.data, context={"request": request}
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        component = serializer.validated_data["component"]
+
+        from_warehouse = serializer.validated_data["from_warehouse"]
+
+        to_warehouse = serializer.validated_data["to_warehouse"]
+
+        quantity = serializer.validated_data["quantity"]
+
+        remarks = serializer.validated_data.get("remarks")
+
+        source_stock = (
+            ComponentWarehouseStock.objects.select_for_update()
+            .filter(
+                component=component,
+                warehouse=from_warehouse,
+            )
+            .first()
+        )
+
+        if not source_stock:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Component stock does not " "exist in the source warehouse."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if source_stock.available_quantity < quantity:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("Insufficient available " "component stock."),
+                    "available_quantity": (source_stock.available_quantity),
+                    "requested_quantity": quantity,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        destination_stock = (
+            ComponentWarehouseStock.objects.select_for_update()
+            .filter(
+                component=component,
+                warehouse=to_warehouse,
+            )
+            .first()
+        )
+
+        if not destination_stock:
+
+            destination_stock = ComponentWarehouseStock.objects.create(
+                component=component,
+                warehouse=to_warehouse,
+                quantity=0,
+                reserved_quantity=0,
+            )
+
+        source_stock.quantity -= quantity
+
+        source_stock.save()
+
+        destination_stock.quantity += quantity
+
+        destination_stock.save()
+
+        movement = ComponentStockMovement.objects.create(
+            company=request.user,
+            component=component,
+            movement_type="TRANSFER",
+            from_warehouse=from_warehouse,
+            to_warehouse=to_warehouse,
+            quantity=quantity,
+            remarks=remarks,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Component stock transferred " "successfully."),
+                "data": {
+                    "movement_id": movement.id,
+                    "component": component.id,
+                    "component_name": (component.component_name),
+                    "from_warehouse": (from_warehouse.id),
+                    "to_warehouse": (to_warehouse.id),
+                    "quantity": quantity,
+                    "source_available_quantity": (source_stock.available_quantity),
+                    "destination_available_quantity": (
+                        destination_stock.available_quantity
+                    ),
+                },
             },
             status=status.HTTP_200_OK,
         )

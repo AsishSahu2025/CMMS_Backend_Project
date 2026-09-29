@@ -2,6 +2,8 @@ from django.db import transaction
 
 from rest_framework import serializers
 
+from warehouses.models import Warehouse
+
 from .models import (
     Product,
     ProductCategory,
@@ -1052,3 +1054,67 @@ class ProductCategoryDeleteSerializer(serializers.ModelSerializer):
         model = ProductCategory
 
         fields = []
+
+# ==============================================================
+#       STOCK MOVEMENT FROM ONE WAREHOUSE TO ANOTHER
+# ==============================================================
+
+class ProductStockTransferSerializer(serializers.Serializer):
+
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+
+    from_warehouse = serializers.PrimaryKeyRelatedField(
+        queryset=Warehouse.objects.all()
+    )
+
+    to_warehouse = serializers.PrimaryKeyRelatedField(queryset=Warehouse.objects.all())
+
+    quantity = serializers.IntegerField(min_value=1)
+
+    remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+    def validate(self, attrs):
+
+        company = self.context["request"].user
+
+        product = attrs["product"]
+        from_warehouse = attrs["from_warehouse"]
+        to_warehouse = attrs["to_warehouse"]
+
+        if product.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {"product": ("Product does not belong " "to your company.")}
+            )
+
+        if from_warehouse.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {
+                    "from_warehouse": (
+                        "Source warehouse does not " "belong to your company."
+                    )
+                }
+            )
+
+        if to_warehouse.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {
+                    "to_warehouse": (
+                        "Destination warehouse does not " "belong to your company."
+                    )
+                }
+            )
+
+        if from_warehouse.id == to_warehouse.id:
+
+            raise serializers.ValidationError(
+                {
+                    "to_warehouse": (
+                        "Source and destination " "warehouses must be different."
+                    )
+                }
+            )
+
+        return attrs

@@ -273,3 +273,45 @@ class ComponentWarehouseStock(models.Model):
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
+
+
+class ComponentStockMovement(models.Model):
+
+    MOVEMENT_TYPE_CHOICES = [
+        ("TRANSFER", "Transfer"),
+        ("STOCK_IN", "Stock In"),
+        ("STOCK_OUT", "Stock Out"),
+        ("ADJUSTMENT", "Adjustment"),
+    ]
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_stock_movements")
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="stock_movements")
+    movement_type = models.CharField(max_length=20, choices=MOVEMENT_TYPE_CHOICES, default="TRANSFER")
+    from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stock_movements_from")
+    to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stock_movements_to")
+    quantity = models.PositiveIntegerField()
+    remarks = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+
+        db_table = "component_stock_movement"
+
+        ordering = ["-created_at"]
+
+        indexes = [
+            models.Index(fields=["company"]),
+            models.Index(fields=["component"]),
+            models.Index(fields=["movement_type"]),
+            models.Index(fields=["from_warehouse"]),
+            models.Index(fields=["to_warehouse"]),
+            models.Index(fields=["created_at"]),
+        ]
+
+    def __str__(self):
+
+        return (
+            f"{self.component.component_name} - "
+            f"{self.movement_type} - "
+            f"{self.quantity}"
+        )

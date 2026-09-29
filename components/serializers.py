@@ -344,3 +344,69 @@ class ComponentSerializer(serializers.ModelSerializer):
             )
 
         return attrs
+
+
+# =========================================================
+#           COMPONENTS STOCK TRANSFER
+# =========================================================
+class ComponentStockTransferSerializer(serializers.Serializer):
+
+    component = serializers.PrimaryKeyRelatedField(queryset=Component.objects.all())
+
+    from_warehouse = serializers.PrimaryKeyRelatedField(
+        queryset=Warehouse.objects.all()
+    )
+
+    to_warehouse = serializers.PrimaryKeyRelatedField(queryset=Warehouse.objects.all())
+
+    quantity = serializers.IntegerField(min_value=1)
+
+    remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+    def validate(self, attrs):
+
+        company = self.context["request"].user
+
+        component = attrs["component"]
+
+        from_warehouse = attrs["from_warehouse"]
+
+        to_warehouse = attrs["to_warehouse"]
+
+        if component.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {"component": ("Component does not belong " "to your company.")}
+            )
+
+        if from_warehouse.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {
+                    "from_warehouse": (
+                        "Source warehouse does not " "belong to your company."
+                    )
+                }
+            )
+
+        if to_warehouse.company_id != company.id:
+
+            raise serializers.ValidationError(
+                {
+                    "to_warehouse": (
+                        "Destination warehouse does not " "belong to your company."
+                    )
+                }
+            )
+
+        if from_warehouse.id == to_warehouse.id:
+
+            raise serializers.ValidationError(
+                {
+                    "to_warehouse": (
+                        "Source and destination " "warehouses must be different."
+                    )
+                }
+            )
+
+        return attrs

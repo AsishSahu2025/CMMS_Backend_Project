@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -6,11 +6,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.generics import get_object_or_404
 
-from .models import Product, ProductCategory, StatusChoices
+from .models import Product, ProductCategory, ProductStockMovement, ProductWarehouseStock, StatusChoices
 from .utils import generate_product_uid
 
 from .serializers import (
     ProductCreateSerializer,
+    ProductStockTransferSerializer,
     ProductUpdateSerializer,
     ProductListSerializer,
     ProductDetailSerializer,
@@ -505,6 +506,120 @@ class ProductCategoryUpdateView(APIView):
                     category,
                     context={"request": request},
                 ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# ===========================================================
+#        STOCK TRANSFER FROM ONE WAREHOUSE TO ANOTHER
+# ===========================================================
+class ProductStockTransferAPIView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        serializer = ProductStockTransferSerializer(
+            data=request.data, context={"request": request}
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        product = serializer.validated_data["product"]
+
+        from_warehouse = serializer.validated_data["from_warehouse"]
+
+        to_warehouse = serializer.validated_data["to_warehouse"]
+
+        quantity = serializer.validated_data["quantity"]
+
+        remarks = serializer.validated_data.get("remarks")
+
+        source_stock = (
+            ProductWarehouseStock.objects.select_for_update()
+            .filter(
+                product=product,
+                warehouse=from_warehouse,
+            )
+            .first()
+        )
+
+        if not source_stock:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Product stock does not " "exist in the source warehouse."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if source_stock.available_quantity < quantity:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": ("Insufficient available stock."),
+                    "available_quantity": (source_stock.available_quantity),
+                    "requested_quantity": quantity,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        destination_stock = (
+            ProductWarehouseStock.objects.select_for_update()
+            .filter(
+                product=product,
+                warehouse=to_warehouse,
+            )
+            .first()
+        )
+
+        if not destination_stock:
+
+            destination_stock = ProductWarehouseStock.objects.create(
+                product=product,
+                warehouse=to_warehouse,
+                quantity=0,
+                reserved_quantity=0,
+            )
+
+        source_stock.quantity -= quantity
+
+        source_stock.save()
+
+        destination_stock.quantity += quantity
+
+        destination_stock.save()
+
+        movement = ProductStockMovement.objects.create(
+            company=request.user,
+            product=product,
+            movement_type="TRANSFER",
+            from_warehouse=from_warehouse,
+            to_warehouse=to_warehouse,
+            quantity=quantity,
+            remarks=remarks,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": ("Stock transferred successfully."),
+                "data": {
+                    "movement_id": movement.id,
+                    "product": product.id,
+                    "from_warehouse": from_warehouse.id,
+                    "to_warehouse": to_warehouse.id,
+                    "quantity": quantity,
+                    "source_available_quantity": (source_stock.available_quantity),
+                    "destination_available_quantity": (
+                        destination_stock.available_quantity
+                    ),
+                },
             },
             status=status.HTTP_200_OK,
         )

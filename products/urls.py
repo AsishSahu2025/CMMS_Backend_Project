@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     ProductAddAPIView,
+    ProductStockTransferAPIView,
     ProductUpdateView,
     AllProductView,
     ProductDeleteView,
@@ -29,4 +30,9 @@ urlpatterns = [
     path("list_product_categories/", ProductCategoryListView.as_view(), name="product-category-list"),
     path("delete_product_category/<int:id>/", ProductCategoryDeleteView.as_view(), name="product-category-delete"),
     path("update_product_category/<int:id>/", ProductCategoryUpdateView.as_view(), name="product-category-update"),
+
+    # =======================================================
+    #               STOCK TRANSFER
+    # =======================================================
+    path("stock-transfer/", ProductStockTransferAPIView.as_view(), name="product-stock-transfer",),
 ]

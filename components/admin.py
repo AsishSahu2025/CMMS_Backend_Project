@@ -4,11 +4,8 @@ from .models import (
     ComponentCategory,
     Component,
     ComponentWarehouseStock,
+    ComponentStockMovement,
 )
-
-# =====================================================
-#                 COMPONENT CATEGORY ADMIN
-# =====================================================
 
 
 @admin.register(ComponentCategory)
@@ -46,35 +43,6 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
     )
 
     ordering = ("name",)
-
-    fieldsets = (
-        (
-            "Category Information",
-            {
-                "fields": (
-                    "company",
-                    "name",
-                    "code",
-                    "description",
-                    "is_active",
-                )
-            },
-        ),
-        (
-            "Audit Information",
-            {
-                "fields": (
-                    "created_at",
-                    "updated_at",
-                )
-            },
-        ),
-    )
-
-
-# =====================================================
-#                     COMPONENT ADMIN
-# =====================================================
 
 
 @admin.register(Component)
@@ -146,65 +114,6 @@ class ComponentAdmin(admin.ModelAdmin):
 
     ordering = ("component_name",)
 
-    fieldsets = (
-        (
-            "Basic Information",
-            {
-                "fields": (
-                    "company",
-                    "product",
-                    "category",
-                    "component_name",
-                    "description",
-                )
-            },
-        ),
-        (
-            "Location",
-            {
-                "fields": (
-                    "warehouse",
-                    "department",
-                    "rack",
-                    "shelf",
-                )
-            },
-        ),
-        (
-            "Technical Details",
-            {"fields": ("target_spec_rating",)},
-        ),
-        (
-            "Project Information",
-            {
-                "fields": (
-                    "responsible_engineer",
-                    "target_completion",
-                    "priority",
-                    "status",
-                )
-            },
-        ),
-        (
-            "Additional Information",
-            {"fields": ("is_active",)},
-        ),
-        (
-            "Audit Information",
-            {
-                "fields": (
-                    "created_at",
-                    "updated_at",
-                )
-            },
-        ),
-    )
-
-
-# =====================================================
-#             COMPONENT WAREHOUSE STOCK ADMIN
-# =====================================================
-
 
 @admin.register(ComponentWarehouseStock)
 class ComponentWarehouseStockAdmin(admin.ModelAdmin):
@@ -260,35 +169,79 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
 
     ordering = ("-created_at",)
 
+
+@admin.register(ComponentStockMovement)
+class ComponentStockMovementAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "company",
+        "component",
+        "movement_type",
+        "from_warehouse",
+        "to_warehouse",
+        "quantity",
+        "remarks",
+        "created_at",
+    )
+
+    search_fields = (
+        "component__component_name",
+        "component__product__name",
+        "component__product__product_uid",
+        "component__product__sku",
+        "from_warehouse__name",
+        "to_warehouse__name",
+        "remarks",
+        "company__company_name",
+    )
+
+    list_filter = (
+        "company",
+        "movement_type",
+        "from_warehouse",
+        "to_warehouse",
+        "created_at",
+    )
+
+    autocomplete_fields = (
+        "company",
+        "component",
+        "from_warehouse",
+        "to_warehouse",
+    )
+
+    readonly_fields = ("created_at",)
+
+    ordering = ("-created_at",)
+
     fieldsets = (
         (
-            "Component Stock",
+            "Movement Information",
             {
                 "fields": (
+                    "company",
                     "component",
-                    "warehouse",
-                    "department",
-                    "rack",
-                    "shelf",
-                )
-            },
-        ),
-        (
-            "Quantity",
-            {
-                "fields": (
+                    "movement_type",
                     "quantity",
-                    "reserved_quantity",
-                    "available_quantity",
                 )
             },
         ),
         (
-            "Audit Information",
+            "Warehouse Transfer",
             {
                 "fields": (
+                    "from_warehouse",
+                    "to_warehouse",
+                )
+            },
+        ),
+        (
+            "Additional Information",
+            {
+                "fields": (
+                    "remarks",
                     "created_at",
-                    "updated_at",
                 )
             },
         ),

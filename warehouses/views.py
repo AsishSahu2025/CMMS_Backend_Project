@@ -9,13 +9,195 @@ from rest_framework.generics import get_object_or_404
 
 from openpyxl import Workbook
 
-from .models import Warehouse, WarehouseDepartment, Rack, Shelf
+from .models import Warehouse, WarehouseDepartment, Rack, Shelf, WarehouseType
 from .serializers import (
+    WarehouseTypeCreateSerializer,
+    WarehouseTypeUpdateSerializer,
+    WarehouseTypeListSerializer,
+    WarehouseTypeDetailSerializer,
     WarehouseSerializer,
     WarehouseDepartmentSerializer,
     RackSerializer,
     ShelfSerializer,
 )
+
+# =======================================================
+#              CREATE WAREHOUSE TYPE
+# =======================================================
+
+class WarehouseTypeAddAPIView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+
+        serializer = WarehouseTypeCreateSerializer(
+            data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+
+            warehouse_type = serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse type created successfully.",
+                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Validation error.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+# =======================================================
+#              WAREHOUSE TYPE LIST
+# =======================================================
+class AllWarehouseTypeView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        warehouse_types = WarehouseType.objects.filter(company=request.user)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            warehouse_types = warehouse_types.filter(
+                is_active=is_active.lower() == "true"
+            )
+
+        search = request.query_params.get("search")
+
+        if search:
+            warehouse_types = warehouse_types.filter(name__icontains=search)
+
+        serializer = WarehouseTypeListSerializer(warehouse_types, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse types retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# =======================================================
+#              WAREHOUSE TYPE DETAILS
+# =======================================================
+class WarehouseTypeDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+
+        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+
+        serializer = WarehouseTypeDetailSerializer(warehouse_type)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse type retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# =======================================================
+#               WAREHOUSE TYPE UPDATE
+# =======================================================
+class WarehouseTypeUpdateView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, pk):
+
+        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+
+        serializer = WarehouseTypeUpdateSerializer(warehouse_type, data=request.data)
+
+        if serializer.is_valid():
+
+            warehouse_type = serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse type updated successfully.",
+                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Validation error.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, pk):
+
+        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+
+        serializer = WarehouseTypeUpdateSerializer(
+            warehouse_type, data=request.data, partial=True
+        )
+
+        if serializer.is_valid():
+
+            warehouse_type = serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse type updated successfully.",
+                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Validation error.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+# =======================================================
+#               WAREHOUSE TYPE DELETE
+# =======================================================
+class WarehouseTypeDeleteView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+
+        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+
+        warehouse_type.delete()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse type deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # =======================================================
@@ -768,4 +950,3 @@ class ShelfDeleteAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
- 

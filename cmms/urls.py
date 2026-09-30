@@ -11,4 +11,5 @@ urlpatterns = [
     path('suppliers/', include("suppliers.urls")),
     path('inventory/', include("inventory.urls")),
     path('warehouses/', include("warehouses.urls")),
+    path("raw-materials/", include("raw_materials.urls")),
 ]

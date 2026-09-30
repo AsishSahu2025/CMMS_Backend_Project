@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import (
     ProductCategory,
     Product,
+    ProductStockMovement,
     SequenceGenerator,
     ProductWarehouseStock,
 )
@@ -318,6 +319,72 @@ class ProductWarehouseStockAdmin(admin.ModelAdmin):
                     "created_at",
                     "updated_at",
                 )
+            },
+        ),
+    )
+
+@admin.register(ProductStockMovement)
+class ProductStockMovementAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "product",
+        "movement_type",
+        "from_warehouse",
+        "to_warehouse",
+        "quantity",
+        "company",
+        "created_at",
+    )
+    list_filter = (
+        "movement_type",
+        "company",
+        "from_warehouse",
+        "to_warehouse",
+        "created_at",
+    )
+    search_fields = (
+        "product__name",
+        "product__product_uid",
+        "remarks",
+        "from_warehouse__name",
+        "to_warehouse__name",
+    )
+    readonly_fields = ("created_at",)
+    autocomplete_fields = (
+        "company",
+        "product",
+        "from_warehouse",
+        "to_warehouse",
+    )
+    ordering = ("-created_at",)
+    list_per_page = 25
+
+    fieldsets = (
+        (
+            "Movement Info",
+            {
+                "fields": (
+                    "company",
+                    "product",
+                    "movement_type",
+                    "quantity",
+                    "remarks",
+                )
+            },
+        ),
+        (
+            "Warehouses",
+            {
+                "fields": (
+                    "from_warehouse",
+                    "to_warehouse",
+                )
+            },
+        ),
+        (
+            "Timestamps",
+            {
+                "fields": ("created_at",),
             },
         ),
     )

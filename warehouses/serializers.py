@@ -2,6 +2,129 @@ from rest_framework import serializers
 from .models import Warehouse, WarehouseDepartment, Rack, Shelf
 
 
+from rest_framework import serializers
+
+from .models import WarehouseType
+
+# =============================================================
+#                    WAREHOUSE TYPE SERIALIZER
+# =============================================================
+class WarehouseTypeCreateSerializer(serializers.ModelSerializer):
+
+    company = serializers.PrimaryKeyRelatedField(
+        read_only=True
+    )
+
+    class Meta:
+        model = WarehouseType
+        fields = (
+            "id",
+            "company",
+            "name",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+
+        read_only_fields = (
+            "id",
+            "company",
+            "created_at",
+            "updated_at",
+        )
+
+    def validate_name(self, value):
+        company = self.context["request"].user
+
+        if WarehouseType.objects.filter(
+            company=company,
+            name__iexact=value
+        ).exists():
+            raise serializers.ValidationError(
+                "Warehouse type with this name already exists."
+            )
+
+        return value
+
+    def create(self, validated_data):
+        company = self.context["request"].user
+
+        return WarehouseType.objects.create(
+            company=company,
+            **validated_data
+        )
+
+
+class WarehouseTypeUpdateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WarehouseType
+        fields = (
+            "name",
+            "description",
+            "is_active",
+        )
+
+    def validate_name(self, value):
+        company = self.instance.company
+
+        if WarehouseType.objects.filter(
+            company=company,
+            name__iexact=value
+        ).exclude(
+            id=self.instance.id
+        ).exists():
+            raise serializers.ValidationError(
+                "Warehouse type with this name already exists."
+            )
+
+        return value
+
+
+class WarehouseTypeListSerializer(serializers.ModelSerializer):
+
+    company_name = serializers.CharField(
+        source="company.company_name",
+        read_only=True
+    )
+
+    class Meta:
+        model = WarehouseType
+        fields = (
+            "id",
+            "company_name",
+            "name",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+
+
+class WarehouseTypeDetailSerializer(serializers.ModelSerializer):
+
+    company_name = serializers.CharField(
+        source="company.company_name",
+        read_only=True
+    )
+
+    class Meta:
+        model = WarehouseType
+        fields = (
+            "id",
+            "company_name",
+            "name",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
+        )
+
+
+class WarehouseTypeDeleteSerializer(serializers.Serializer):
+    pass
+
 # =============================================================
 #                    WAREHOUSE SERIALIZER
 # =============================================================

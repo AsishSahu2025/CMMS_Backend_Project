@@ -1,10 +1,15 @@
 from django.urls import path
 
 from .views import (
+    AllWarehouseTypeView,
     WarehouseCreateAPIView,
     WarehouseExportAPIView,
     WarehouseListAPIView,
     WarehouseDetailAPIView,
+    WarehouseTypeAddAPIView,
+    WarehouseTypeDeleteView,
+    WarehouseTypeDetailView,
+    WarehouseTypeUpdateView,
     WarehouseUpdateAPIView,
     WarehouseDeleteAPIView,
     WarehouseDepartmentCreateAPIView,
@@ -26,6 +31,14 @@ from .views import (
 
 
 urlpatterns = [
+    # =======================================================
+    #                       WAREHOUSES TYPE
+    # =======================================================
+    path("type/",AllWarehouseTypeView.as_view(),name="warehouse-type-list",),
+    path("type/add/",WarehouseTypeAddAPIView.as_view(),name="warehouse-type-add",),
+    path("type/<int:pk>/",WarehouseTypeDetailView.as_view(),name="warehouse-type-detail",),
+    path("type/<int:pk>/update/",WarehouseTypeUpdateView.as_view(),name="warehouse-type-update",),
+    path("type/<int:pk>/delete/",WarehouseTypeDeleteView.as_view(),name="warehouse-type-delete",),
     # =======================================================
     #                       WAREHOUSES
     # =======================================================

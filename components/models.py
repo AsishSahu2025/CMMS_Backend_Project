@@ -3,7 +3,7 @@ from django.db import models
 
 from organizations.models import Company
 from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
-
+from django.utils import timezone
 
 class ComponentCategory(models.Model):
 
@@ -287,12 +287,16 @@ class ComponentWarehouseStock(models.Model):
         super().save(*args, **kwargs)
 
 
+# ===================================================
+#                 Component Stock Movement
+# ===================================================
 class ComponentStockMovement(models.Model):
 
     class MovementType(models.TextChoices):
         TRANSFER = "TRANSFER", "Transfer"
         STOCK_IN = "STOCK_IN", "Stock In"
         STOCK_OUT = "STOCK_OUT", "Stock Out"
+        RETURN = "RETURN", "Return"
         ADJUSTMENT = "ADJUSTMENT", "Adjustment"
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_stock_movements")
@@ -301,19 +305,24 @@ class ComponentStockMovement(models.Model):
     from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from")
     to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to")
     quantity = models.PositiveIntegerField()
+    unit = models.CharField(max_length=20, blank=True)
+    batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
+    reference_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
+    transaction_date = models.DateTimeField(default=timezone.now)
     remarks = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "component_stock_movement"
-        ordering = ["-created_at"]
+        ordering = ["-transaction_date"]
         indexes = [
             models.Index(fields=["company"]),
             models.Index(fields=["component"]),
             models.Index(fields=["movement_type"]),
             models.Index(fields=["from_warehouse"]),
             models.Index(fields=["to_warehouse"]),
-            models.Index(fields=["created_at"]),
+            models.Index(fields=["transaction_date"]),
+            models.Index(fields=["batch_number"]),
         ]
 
     def __str__(self):
@@ -338,6 +347,11 @@ class ComponentStockMovement(models.Model):
                     "to_warehouse": "Destination warehouse must belong to the selected company."
                 })
 
+        if self.quantity <= 0:
+            raise ValidationError({
+                "quantity": "Quantity must be greater than zero."
+            })
+
         if self.movement_type == self.MovementType.TRANSFER:
             if not self.from_warehouse_id:
                 raise ValidationError({
@@ -354,7 +368,7 @@ class ComponentStockMovement(models.Model):
                     "to_warehouse": "Source and destination warehouse cannot be the same."
                 })
 
-        if self.movement_type == self.MovementType.STOCK_IN:
+        elif self.movement_type == self.MovementType.STOCK_IN:
             if not self.to_warehouse_id:
                 raise ValidationError({
                     "to_warehouse": "Destination warehouse is required for stock in."
@@ -365,7 +379,7 @@ class ComponentStockMovement(models.Model):
                     "from_warehouse": "Source warehouse should not be provided for stock in."
                 })
 
-        if self.movement_type == self.MovementType.STOCK_OUT:
+        elif self.movement_type == self.MovementType.STOCK_OUT:
             if not self.from_warehouse_id:
                 raise ValidationError({
                     "from_warehouse": "Source warehouse is required for stock out."
@@ -376,17 +390,69 @@ class ComponentStockMovement(models.Model):
                     "to_warehouse": "Destination warehouse should not be provided for stock out."
                 })
 
-        if self.movement_type == self.MovementType.ADJUSTMENT:
+        elif self.movement_type == self.MovementType.RETURN:
+            if not self.to_warehouse_id:
+                raise ValidationError({
+                    "to_warehouse": "Destination warehouse is required for return."
+                })
+
+        elif self.movement_type == self.MovementType.ADJUSTMENT:
+            if not self.to_warehouse_id and not self.from_warehouse_id:
+                raise ValidationError({
+                    "warehouse": "Warehouse is required for adjustment."
+                })
+
             if self.from_warehouse_id and self.to_warehouse_id:
                 raise ValidationError({
                     "to_warehouse": "Adjustment cannot have both source and destination warehouses."
                 })
 
-        if self.quantity <= 0:
-            raise ValidationError({
-                "quantity": "Quantity must be greater than zero."
-            })
-
     def save(self, *args, **kwargs):
         self.full_clean()
+
+        date_prefix = timezone.now().strftime("%Y%m%d")
+
+        if not self.batch_number:
+            last_batch = ComponentStockMovement.objects.filter(
+                company=self.company,
+                batch_number__startswith=f"BATCH-{date_prefix}-"
+            ).order_by("-id").first()
+
+            if last_batch:
+                try:
+                    last_batch_number = int(last_batch.batch_number.split("-")[-1])
+                except (ValueError, IndexError):
+                    last_batch_number = 0
+            else:
+                last_batch_number = 0
+
+            self.batch_number = f"BATCH-{date_prefix}-{last_batch_number + 1:04d}"
+
+        if not self.reference_number:
+            reference_prefix = {
+                self.MovementType.STOCK_IN: "STIN",
+                self.MovementType.STOCK_OUT: "STOUT",
+                self.MovementType.TRANSFER: "TRF",
+                self.MovementType.RETURN: "RET",
+                self.MovementType.ADJUSTMENT: "ADJ",
+            }.get(self.movement_type, "MOV")
+
+            last_reference = ComponentStockMovement.objects.filter(
+                company=self.company,
+                movement_type=self.movement_type,
+                reference_number__startswith=f"{reference_prefix}-{date_prefix}-"
+            ).order_by("-id").first()
+
+            if last_reference:
+                try:
+                    last_reference_number = int(last_reference.reference_number.split("-")[-1])
+                except (ValueError, IndexError):
+                    last_reference_number = 0
+            else:
+                last_reference_number = 0
+
+            self.reference_number = (
+                f"{reference_prefix}-{date_prefix}-{last_reference_number + 1:04d}"
+            )
+
         super().save(*args, **kwargs)

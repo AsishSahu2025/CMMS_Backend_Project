@@ -1,540 +1,1301 @@
-from django.db import models, transaction
+import csv
+
+from django.db import transaction
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.generics import get_object_or_404
 
-from .models import Product, ProductCategory, ProductStockMovement, ProductWarehouseStock, StatusChoices
-from .utils import generate_product_uid
+from .models import (
+    Product,
+    ProductCategory,
+    ProductComponent,
+    ProductRawMaterial,
+    ProductWarehouseStock,
+    ProductStockMovement,
+    ProductDocument,
+)
 
 from .serializers import (
     ProductCreateSerializer,
-    ProductStockTransferSerializer,
     ProductUpdateSerializer,
     ProductListSerializer,
     ProductDetailSerializer,
-    AddProductCategorySerializer,
-    ListProductCategorySerializer,
+    ProductDeleteSerializer,
+    ProductCategorySerializer,
+    ProductComponentSerializer,
+    ProductRawMaterialSerializer,
+    ProductWarehouseStockSerializer,
+    ProductStockMovementSerializer,
+    ProductStockTransferSerializer,
+    ProductDocumentSerializer,
 )
 
-# =============================================================
-#                       ADD PRODUCT
-# =============================================================
+# =====================================================
+#                     PRODUCT
+# =====================================================
 
 
-class ProductAddAPIView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-
-        serializer = ProductCreateSerializer(
-            data=request.data,
-            context={"request": request},
-        )
-
-        serializer.is_valid(raise_exception=True)
-
-        company = request.user
-
-        product_uid = generate_product_uid(company)
-
-        product = serializer.save(
-            product_uid=product_uid,
-            status=StatusChoices.IN_DEVELOPMENT,
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Product created successfully.",
-                "data": ProductCreateSerializer(
-                    product,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-# =============================================================
-#                       UPDATE PRODUCT
-# =============================================================
-
-
-class ProductUpdateView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    def put(self, request, product_uid):
-
-        product = get_object_or_404(
-            Product,
-            product_uid=product_uid,
-            company=request.user,
-        )
-
-        serializer = ProductUpdateSerializer(
-            product,
-            data=request.data,
-            context={"request": request},
-        )
-
-        serializer.is_valid(raise_exception=True)
-
-        product = serializer.save()
-
-        return Response(
-            {
-                "success": True,
-                "message": "Product updated successfully.",
-                "data": ProductUpdateSerializer(
-                    product,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    def patch(self, request, product_uid):
-
-        product = get_object_or_404(
-            Product,
-            product_uid=product_uid,
-            company=request.user,
-        )
-
-        serializer = ProductUpdateSerializer(
-            product,
-            data=request.data,
-            partial=True,
-            context={"request": request},
-        )
-
-        serializer.is_valid(raise_exception=True)
-
-        product = serializer.save()
-
-        return Response(
-            {
-                "success": True,
-                "message": "Product updated successfully.",
-                "data": ProductUpdateSerializer(
-                    product,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# =============================================================
-#                    LIST ALL PRODUCTS
-# =============================================================
-
-
-class AllProductView(APIView):
-
+class ProductListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        company = request.user
 
-        products = Product.objects.filter(company=request.user).select_related(
-            "product_category",
-            "warehouse",
-            "department",
-            "rack",
-            "shelf",
+        products = (
+            Product.objects.filter(company=company)
+            .select_related(
+                "company",
+                "product_category",
+            )
+            .order_by("-created_at")
         )
 
         is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-
-            if is_active.lower() == "true":
-
-                products = products.filter(is_active=True)
-
-            elif is_active.lower() == "false":
-
-                products = products.filter(is_active=False)
-
-        product_lifecycle_status = request.query_params.get("status")
-
-        if product_lifecycle_status:
-
-            products = products.filter(status__iexact=product_lifecycle_status)
-
+        status_value = request.query_params.get("status")
         product_status = request.query_params.get("product_status")
-
-        if product_status:
-
-            products = products.filter(product_status__iexact=product_status)
-
-        warehouse = request.query_params.get("warehouse")
-
-        if warehouse:
-
-            products = products.filter(warehouse_id=warehouse)
-
-        department = request.query_params.get("department")
-
-        if department:
-
-            products = products.filter(department_id=department)
-
-        rack = request.query_params.get("rack")
-
-        if rack:
-
-            products = products.filter(rack_id=rack)
-
-        shelf = request.query_params.get("shelf")
-
-        if shelf:
-
-            products = products.filter(shelf_id=shelf)
-
-        product_category = request.query_params.get("product_category")
-
-        if product_category:
-
-            products = products.filter(product_category_id=product_category)
-
+        category = request.query_params.get("category")
         lifecycle_stage = request.query_params.get("lifecycle_stage")
-
-        if lifecycle_stage:
-
-            products = products.filter(lifecycle_stage__iexact=lifecycle_stage)
-
         current_trl = request.query_params.get("current_trl")
-
-        if current_trl:
-
-            products = products.filter(current_trl__iexact=current_trl)
-
+        target_trl = request.query_params.get("target_trl")
         search = request.query_params.get("search")
 
-        if search:
+        warehouse = request.query_params.get("warehouse")
+        department = request.query_params.get("department")
+        rack = request.query_params.get("rack")
+        shelf = request.query_params.get("shelf")
 
-            products = products.filter(
-                models.Q(name__icontains=search)
-                | models.Q(product_uid__icontains=search)
-                | models.Q(sku__icontains=search)
-                | models.Q(qr_code__icontains=search)
-                | models.Q(lead_engineer__icontains=search)
-                | models.Q(project_name__icontains=search)
+        if is_active is not None:
+            products = products.filter(is_active=is_active.lower() == "true")
+
+        if status_value:
+            products = products.filter(status=status_value)
+
+        if product_status:
+            products = products.filter(product_status=product_status)
+
+        if category:
+            products = products.filter(product_category_id=category)
+
+        if lifecycle_stage:
+            products = products.filter(lifecycle_stage=lifecycle_stage)
+
+        if current_trl:
+            products = products.filter(current_trl=current_trl)
+
+        if target_trl:
+            products = products.filter(target_trl=target_trl)
+
+        if search:
+            products = (
+                products.filter(name__icontains=search)
+                | products.filter(product_code__icontains=search)
+                | products.filter(sku__icontains=search)
+                | products.filter(model_number__icontains=search)
+                | products.filter(part_number__icontains=search)
             )
 
-        ordering = request.query_params.get(
-            "ordering",
-            "-created_at",
-        )
+        if warehouse or department or rack or shelf:
+            stock_filter = ProductWarehouseStock.objects.filter(
+                product__company=company
+            )
 
-        allowed_ordering = [
-            "name",
-            "-name",
-            "created_at",
-            "-created_at",
-            "price",
-            "-price",
-        ]
+            if warehouse:
+                stock_filter = stock_filter.filter(warehouse_id=warehouse)
 
-        if ordering in allowed_ordering:
+            if department:
+                stock_filter = stock_filter.filter(department_id=department)
 
-            products = products.order_by(ordering)
+            if rack:
+                stock_filter = stock_filter.filter(rack_id=rack)
 
-        else:
+            if shelf:
+                stock_filter = stock_filter.filter(shelf_id=shelf)
 
-            products = products.order_by("-created_at")
+            product_ids = stock_filter.values_list("product_id", flat=True)
+
+            products = products.filter(id__in=product_ids)
+
+        products = products.distinct()
 
         serializer = ProductListSerializer(
-            products,
-            many=True,
-            context={"request": request},
+            products, many=True, context={"request": request}
         )
 
         return Response(
             {
                 "success": True,
-                "message": "Products retrieved successfully.",
+                "message": "Products fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = ProductCreateSerializer(
+            data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            product = serializer.save(company=request.user)
+
+            response_serializer = ProductDetailSerializer(
+                product, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product created successfully.",
+                    "data": response_serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class ProductDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, product_code):
+        return get_object_or_404(
+            Product.objects.select_related(
+                "company",
+                "product_category",
+            ),
+            company=request.user,
+            product_code=product_code,
+        )
+
+    def get(self, request, product_code):
+        product = self.get_object(request, product_code)
+
+        serializer = ProductDetailSerializer(product, context={"request": request})
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, product_code):
+        product = self.get_object(request, product_code)
+
+        serializer = ProductUpdateSerializer(
+            product, data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            serializer.save()
+
+            response_serializer = ProductDetailSerializer(
+                product, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product updated successfully.",
+                    "data": response_serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, product_code):
+        product = self.get_object(request, product_code)
+
+        serializer = ProductUpdateSerializer(
+            product, data=request.data, partial=True, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            serializer.save()
+
+            response_serializer = ProductDetailSerializer(
+                product, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product updated successfully.",
+                    "data": response_serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, product_code):
+        product = self.get_object(request, product_code)
+
+        product.is_active = False
+        product.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductDeleteSerializer(product)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product deleted successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =============================================================
-#                       DELETE PRODUCT
-# =============================================================
+# =====================================================
+#                   PRODUCT EXPORT
+# =====================================================
 
 
-class ProductDeleteView(APIView):
-
+class ProductExportView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def delete(self, request, product_uid):
-
-        product = get_object_or_404(
-            Product,
-            product_uid=product_uid,
-            company=request.user,
+    def get(self, request):
+        products = (
+            Product.objects.filter(company=request.user)
+            .select_related("product_category")
+            .order_by("-created_at")
         )
 
-        product_name = product.name
+        is_active = request.query_params.get("is_active")
+        status_value = request.query_params.get("status")
+        product_status = request.query_params.get("product_status")
+        search = request.query_params.get("search")
 
-        product.delete()
+        if is_active is not None:
+            products = products.filter(is_active=is_active.lower() == "true")
+
+        if status_value:
+            products = products.filter(status=status_value)
+
+        if product_status:
+            products = products.filter(product_status=product_status)
+
+        if search:
+            products = (
+                products.filter(name__icontains=search)
+                | products.filter(product_code__icontains=search)
+                | products.filter(sku__icontains=search)
+            )
+
+        products = products.distinct()
+
+        response = HttpResponse(content_type="text/csv")
+
+        response["Content-Disposition"] = 'attachment; filename="products.csv"'
+
+        writer = csv.writer(response)
+
+        writer.writerow(
+            [
+                "ID",
+                "Product Code",
+                "Name",
+                "Category",
+                "Description",
+                "Serial Number",
+                "Product Version",
+                "BOM Version",
+                "Lifecycle Stage",
+                "Current TRL",
+                "Target TRL",
+                "Project Name",
+                "Lead Engineer",
+                "Design Owner",
+                "Start Date",
+                "Target Date",
+                "Status",
+                "Product Status",
+                "Model Number",
+                "Part Number",
+                "Firmware Version",
+                "Hardware Version",
+                "Processor",
+                "Memory",
+                "Storage",
+                "Power Supply",
+                "Connectivity",
+                "Interfaces",
+                "Enclosure Type",
+                "Dimensions",
+                "SKU",
+                "Price",
+                "Cost Price",
+                "QR Code",
+                "Expire Date",
+                "Stock Quantity",
+                "Reserved Quantity",
+                "Available Quantity",
+                "Is Active",
+                "Created At",
+                "Updated At",
+            ]
+        )
+
+        for product in products:
+            writer.writerow(
+                [
+                    product.id,
+                    product.product_code,
+                    product.name,
+                    (
+                        product.product_category.category_name
+                        if product.product_category
+                        else ""
+                    ),
+                    product.description,
+                    product.product_serial_num,
+                    product.product_version,
+                    product.bom_version,
+                    product.lifecycle_stage,
+                    product.current_trl,
+                    product.target_trl,
+                    product.project_name,
+                    product.lead_engineer,
+                    product.design_owner,
+                    product.start_date,
+                    product.target_date,
+                    product.status,
+                    product.product_status,
+                    product.model_number,
+                    product.part_number,
+                    product.firmware_version,
+                    product.hardware_version,
+                    product.processor,
+                    product.memory,
+                    product.storage,
+                    product.power_supply,
+                    product.connectivity,
+                    product.interfaces,
+                    product.enclosure_type,
+                    product.dimensions,
+                    product.sku,
+                    product.price,
+                    product.cost_price,
+                    product.qr_code,
+                    product.expire_date,
+                    product.stock_quantity,
+                    product.reserved_quantity,
+                    product.available_quantity,
+                    product.is_active,
+                    product.created_at,
+                    product.updated_at,
+                ]
+            )
+
+        return response
+
+
+# =====================================================
+#                PRODUCT CATEGORY
+# =====================================================
+
+
+class ProductCategoryListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        categories = ProductCategory.objects.filter(company=request.user).order_by(
+            "-created_at"
+        )
+
+        is_active = request.query_params.get("is_active")
+        search = request.query_params.get("search")
+
+        if is_active is not None:
+            categories = categories.filter(is_active=is_active.lower() == "true")
+
+        if search:
+            categories = categories.filter(category_name__icontains=search)
+
+        serializer = ProductCategorySerializer(
+            categories, many=True, context={"request": request}
+        )
 
         return Response(
             {
                 "success": True,
-                "message": (f"Product '{product_name}' " "deleted successfully."),
+                "message": "Product categories fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = ProductCategorySerializer(
+            data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            category = serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product category created successfully.",
+                    "data": ProductCategorySerializer(category).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product category creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class ProductCategoryDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, category_id):
+        return get_object_or_404(
+            ProductCategory,
+            id=category_id,
+            company=request.user,
+        )
+
+    def get(self, request, category_id):
+        category = self.get_object(request, category_id)
+
+        serializer = ProductCategorySerializer(category)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product category fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, category_id):
+        category = self.get_object(request, category_id)
+
+        serializer = ProductCategorySerializer(category, data=request.data)
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product category updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product category update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, category_id):
+        category = self.get_object(request, category_id)
+
+        serializer = ProductCategorySerializer(
+            category, data=request.data, partial=True
+        )
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product category updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product category update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, category_id):
+        category = self.get_object(request, category_id)
+
+        category.is_active = False
+        category.save(update_fields=["is_active", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product category deleted successfully.",
+                "data": None,
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =============================================================
-#                       PRODUCT DETAIL
-# =============================================================
+# =====================================================
+#                 PRODUCT COMPONENT
+# =====================================================
 
 
-class ProductDetailView(APIView):
-
+class ProductComponentListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, product_uid):
+    def get(self, request):
+        components = (
+            ProductComponent.objects.filter(product__company=request.user)
+            .select_related(
+                "product",
+                "component",
+            )
+            .order_by("-created_at")
+        )
 
-        product = get_object_or_404(
-            Product.objects.select_related(
-                "product_category",
+        product = request.query_params.get("product")
+        component = request.query_params.get("component")
+        is_active = request.query_params.get("is_active")
+
+        if product:
+            components = components.filter(product_id=product)
+
+        if component:
+            components = components.filter(component_id=component)
+
+        if is_active is not None:
+            components = components.filter(is_active=is_active.lower() == "true")
+
+        serializer = ProductComponentSerializer(components, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product components fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = ProductComponentSerializer(data=request.data)
+
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "You do not have permission to add components to this product.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            component = serializer.validated_data["component"]
+
+            if component.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Component does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product component added successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product component creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class ProductComponentDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, component_id):
+        return get_object_or_404(
+            ProductComponent,
+            id=component_id,
+            product__company=request.user,
+        )
+
+    def get(self, request, component_id):
+        component = self.get_object(request, component_id)
+
+        serializer = ProductComponentSerializer(component)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product component fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, component_id):
+        component = self.get_object(request, component_id)
+
+        serializer = ProductComponentSerializer(component, data=request.data)
+
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+            selected_component = serializer.validated_data["component"]
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if selected_component.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Component does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product component updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product component update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, component_id):
+        component = self.get_object(request, component_id)
+
+        serializer = ProductComponentSerializer(
+            component, data=request.data, partial=True
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data.get("product", component.product)
+            selected_component = serializer.validated_data.get(
+                "component", component.component
+            )
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if selected_component.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Component does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product component updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product component update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, component_id):
+        component = self.get_object(request, component_id)
+
+        component.is_active = False
+        component.save(update_fields=["is_active", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product component deleted successfully.",
+                "data": None,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =====================================================
+#                PRODUCT RAW MATERIAL
+# =====================================================
+
+
+class ProductRawMaterialListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        raw_materials = (
+            ProductRawMaterial.objects.filter(product__company=request.user)
+            .select_related(
+                "product",
+                "raw_material",
+            )
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        raw_material = request.query_params.get("raw_material")
+        is_active = request.query_params.get("is_active")
+
+        if product:
+            raw_materials = raw_materials.filter(product_id=product)
+
+        if raw_material:
+            raw_materials = raw_materials.filter(raw_material_id=raw_material)
+
+        if is_active is not None:
+            raw_materials = raw_materials.filter(is_active=is_active.lower() == "true")
+
+        serializer = ProductRawMaterialSerializer(raw_materials, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product raw materials fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = ProductRawMaterialSerializer(data=request.data)
+
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+            raw_material = serializer.validated_data["raw_material"]
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if raw_material.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Raw material does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product raw material added successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product raw material creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class ProductRawMaterialDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, raw_material_id):
+        return get_object_or_404(
+            ProductRawMaterial,
+            id=raw_material_id,
+            product__company=request.user,
+        )
+
+    def get(self, request, raw_material_id):
+        raw_material = self.get_object(request, raw_material_id)
+
+        serializer = ProductRawMaterialSerializer(raw_material)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product raw material fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, raw_material_id):
+        raw_material = self.get_object(request, raw_material_id)
+
+        serializer = ProductRawMaterialSerializer(raw_material, data=request.data)
+
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+            selected_raw_material = serializer.validated_data["raw_material"]
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if selected_raw_material.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Raw material does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product raw material updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product raw material update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, raw_material_id):
+        raw_material = self.get_object(request, raw_material_id)
+
+        serializer = ProductRawMaterialSerializer(
+            raw_material, data=request.data, partial=True
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data.get("product", raw_material.product)
+            selected_raw_material = serializer.validated_data.get(
+                "raw_material", raw_material.raw_material
+            )
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if selected_raw_material.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Raw material does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product raw material updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product raw material update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, raw_material_id):
+        raw_material = self.get_object(request, raw_material_id)
+
+        raw_material.is_active = False
+        raw_material.save(update_fields=["is_active", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product raw material deleted successfully.",
+                "data": None,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =====================================================
+#               PRODUCT WAREHOUSE STOCK
+# =====================================================
+
+
+class ProductWarehouseStockListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        stocks = (
+            ProductWarehouseStock.objects.filter(product__company=request.user)
+            .select_related(
+                "product",
                 "warehouse",
                 "department",
                 "rack",
                 "shelf",
-            ),
-            product_uid=product_uid,
-            company=request.user,
+            )
+            .order_by("-created_at")
         )
 
-        serializer = ProductDetailSerializer(
-            product,
-            context={"request": request},
-        )
+        product = request.query_params.get("product")
+        warehouse = request.query_params.get("warehouse")
+        department = request.query_params.get("department")
+        rack = request.query_params.get("rack")
+        shelf = request.query_params.get("shelf")
+
+        if product:
+            stocks = stocks.filter(product_id=product)
+
+        if warehouse:
+            stocks = stocks.filter(warehouse_id=warehouse)
+
+        if department:
+            stocks = stocks.filter(department_id=department)
+
+        if rack:
+            stocks = stocks.filter(rack_id=rack)
+
+        if shelf:
+            stocks = stocks.filter(shelf_id=shelf)
+
+        serializer = ProductWarehouseStockSerializer(stocks, many=True)
 
         return Response(
             {
                 "success": True,
-                "message": ("Product details retrieved successfully."),
+                "message": "Product warehouse stocks fetched successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
-
-
-# =============================================================
-#                  ADD PRODUCT CATEGORY
-# =============================================================
-
-
-class ProductCategoryAddAPIView(APIView):
-
-    permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        serializer = ProductWarehouseStockSerializer(data=request.data)
 
-        serializer = AddProductCategorySerializer(
-            data=request.data,
-            context={"request": request},
-        )
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+            warehouse = serializer.validated_data["warehouse"]
 
-        serializer.is_valid(raise_exception=True)
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
-        category = serializer.save(company=request.user)
+            if warehouse.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Warehouse does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product warehouse stock created successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": ("Product category created successfully."),
-                "data": AddProductCategorySerializer(
-                    category,
-                    context={"request": request},
-                ).data,
+                "success": False,
+                "message": "Product warehouse stock creation failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
 
-# =============================================================
-#                 LIST PRODUCT CATEGORIES
-# =============================================================
-
-
-class ProductCategoryListView(APIView):
-
+class ProductWarehouseStockDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request):
-
-        is_active = request.query_params.get(
-            "is_active",
-            "true",
+    def get_object(self, request, stock_id):
+        return get_object_or_404(
+            ProductWarehouseStock,
+            id=stock_id,
+            product__company=request.user,
         )
 
-        if isinstance(is_active, str):
+    def get(self, request, stock_id):
+        stock = self.get_object(request, stock_id)
 
-            is_active = is_active.lower() == "true"
-
-        queryset = ProductCategory.objects.filter(
-            company=request.user,
-            is_active=is_active,
-        )
-
-        serializer = ListProductCategorySerializer(
-            queryset,
-            many=True,
-            context={"request": request},
-        )
+        serializer = ProductWarehouseStockSerializer(stock)
 
         return Response(
             {
                 "success": True,
-                "message": ("Product categories retrieved successfully."),
+                "message": "Product warehouse stock fetched successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
+    def put(self, request, stock_id):
+        stock = self.get_object(request, stock_id)
 
-# =============================================================
-#                DELETE PRODUCT CATEGORY
-# =============================================================
+        serializer = ProductWarehouseStockSerializer(stock, data=request.data)
 
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+            warehouse = serializer.validated_data["warehouse"]
 
-class ProductCategoryDeleteView(APIView):
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
-    permission_classes = [IsAuthenticated]
+            if warehouse.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Warehouse does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-    def delete(self, request, id):
+            serializer.save()
 
-        category = get_object_or_404(
-            ProductCategory,
-            id=id,
-            company=request.user,
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product warehouse stock updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product warehouse stock update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
-        category_name = category.category_name
+    def patch(self, request, stock_id):
+        stock = self.get_object(request, stock_id)
 
-        category.delete()
+        serializer = ProductWarehouseStockSerializer(
+            stock, data=request.data, partial=True
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data.get("product", stock.product)
+            warehouse = serializer.validated_data.get("warehouse", stock.warehouse)
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if warehouse.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Warehouse does not belong to your company.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product warehouse stock updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product warehouse stock update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, stock_id):
+        stock = self.get_object(request, stock_id)
+        stock.delete()
 
         return Response(
             {
                 "success": True,
-                "message": (
-                    f"Product Category '{category_name}' " "deleted successfully."
-                ),
+                "message": "Product warehouse stock deleted successfully.",
+                "data": None,
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =============================================================
-#                UPDATE PRODUCT CATEGORY
-# =============================================================
+# =====================================================
+#                 PRODUCT STOCK TRANSFER
+# =====================================================
 
 
-class ProductCategoryUpdateView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    def put(self, request, id):
-
-        category = get_object_or_404(
-            ProductCategory,
-            id=id,
-            company=request.user,
-        )
-
-        serializer = AddProductCategorySerializer(
-            category,
-            data=request.data,
-            context={"request": request},
-        )
-
-        serializer.is_valid(raise_exception=True)
-
-        category = serializer.save(company=request.user)
-
-        return Response(
-            {
-                "success": True,
-                "message": ("Product category updated successfully."),
-                "data": AddProductCategorySerializer(
-                    category,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    def patch(self, request, id):
-
-        category = get_object_or_404(
-            ProductCategory,
-            id=id,
-            company=request.user,
-        )
-
-        serializer = AddProductCategorySerializer(
-            category,
-            data=request.data,
-            partial=True,
-            context={"request": request},
-        )
-
-        serializer.is_valid(raise_exception=True)
-
-        category = serializer.save(company=request.user)
-
-        return Response(
-            {
-                "success": True,
-                "message": ("Product category updated successfully."),
-                "data": AddProductCategorySerializer(
-                    category,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-# ===========================================================
-#        STOCK TRANSFER FROM ONE WAREHOUSE TO ANOTHER
-# ===========================================================
-class ProductStockTransferAPIView(APIView):
-
+class ProductStockTransferView(APIView):
     permission_classes = [IsAuthenticated]
 
     @transaction.atomic
     def post(self, request):
+        serializer = ProductStockTransferSerializer(data=request.data)
 
-        serializer = ProductStockTransferSerializer(
-            data=request.data, context={"request": request}
-        )
-
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Product stock transfer failed.",
+                    "errors": serializer.errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         product = serializer.validated_data["product"]
-
         from_warehouse = serializer.validated_data["from_warehouse"]
-
         to_warehouse = serializer.validated_data["to_warehouse"]
-
         quantity = serializer.validated_data["quantity"]
-
         remarks = serializer.validated_data.get("remarks")
+
+        if product.company_id != request.user.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Product does not belong to your company.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         source_stock = (
             ProductWarehouseStock.objects.select_for_update()
@@ -546,25 +1307,19 @@ class ProductStockTransferAPIView(APIView):
         )
 
         if not source_stock:
-
             return Response(
                 {
                     "success": False,
-                    "message": (
-                        "Product stock does not " "exist in the source warehouse."
-                    ),
+                    "message": "Source warehouse does not have stock for this product.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if source_stock.available_quantity < quantity:
-
             return Response(
                 {
                     "success": False,
-                    "message": ("Insufficient available stock."),
-                    "available_quantity": (source_stock.available_quantity),
-                    "requested_quantity": quantity,
+                    "message": "Insufficient available stock in source warehouse.",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -578,22 +1333,29 @@ class ProductStockTransferAPIView(APIView):
             .first()
         )
 
-        if not destination_stock:
-
+        if destination_stock:
+            destination_stock.quantity += quantity
+            destination_stock.save(
+                update_fields=[
+                    "quantity",
+                    "updated_at",
+                ]
+            )
+        else:
             destination_stock = ProductWarehouseStock.objects.create(
                 product=product,
                 warehouse=to_warehouse,
-                quantity=0,
+                quantity=quantity,
                 reserved_quantity=0,
             )
 
         source_stock.quantity -= quantity
-
-        source_stock.save()
-
-        destination_stock.quantity += quantity
-
-        destination_stock.save()
+        source_stock.save(
+            update_fields=[
+                "quantity",
+                "updated_at",
+            ]
+        )
 
         movement = ProductStockMovement.objects.create(
             company=request.user,
@@ -605,21 +1367,265 @@ class ProductStockTransferAPIView(APIView):
             remarks=remarks,
         )
 
+        response_serializer = ProductStockMovementSerializer(movement)
+
         return Response(
             {
                 "success": True,
-                "message": ("Stock transferred successfully."),
-                "data": {
-                    "movement_id": movement.id,
-                    "product": product.id,
-                    "from_warehouse": from_warehouse.id,
-                    "to_warehouse": to_warehouse.id,
-                    "quantity": quantity,
-                    "source_available_quantity": (source_stock.available_quantity),
-                    "destination_available_quantity": (
-                        destination_stock.available_quantity
-                    ),
+                "message": "Product stock transferred successfully.",
+                "data": response_serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =====================================================
+#                 PRODUCT STOCK MOVEMENT
+# =====================================================
+
+
+class ProductStockMovementListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        movements = (
+            ProductStockMovement.objects.filter(company=request.user)
+            .select_related(
+                "company",
+                "product",
+                "from_warehouse",
+                "to_warehouse",
+            )
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        movement_type = request.query_params.get("movement_type")
+
+        if product:
+            movements = movements.filter(product_id=product)
+
+        if movement_type:
+            movements = movements.filter(movement_type=movement_type)
+
+        serializer = ProductStockMovementSerializer(movements, many=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product stock movements fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =====================================================
+#                   PRODUCT DOCUMENT
+# =====================================================
+
+
+class ProductDocumentListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        documents = (
+            ProductDocument.objects.filter(product__company=request.user)
+            .select_related(
+                "product",
+            )
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        document_type = request.query_params.get("document_type")
+        is_active = request.query_params.get("is_active")
+
+        if product:
+            documents = documents.filter(product_id=product)
+
+        if document_type:
+            documents = documents.filter(document_type=document_type)
+
+        if is_active is not None:
+            documents = documents.filter(is_active=is_active.lower() == "true")
+
+        serializer = ProductDocumentSerializer(
+            documents, many=True, context={"request": request}
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product documents fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = ProductDocumentSerializer(
+            data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data["product"]
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            document = serializer.save()
+
+            response_serializer = ProductDocumentSerializer(
+                document, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product document uploaded successfully.",
+                    "data": response_serializer.data,
                 },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product document upload failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class ProductDocumentDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, request, document_id):
+        return get_object_or_404(
+            ProductDocument,
+            id=document_id,
+            product__company=request.user,
+        )
+
+    def get(self, request, document_id):
+        document = self.get_object(request, document_id)
+
+        serializer = ProductDocumentSerializer(document, context={"request": request})
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product document fetched successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, document_id):
+        document = self.get_object(request, document_id)
+
+        serializer = ProductDocumentSerializer(
+            document, data=request.data, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data.get("product", document.product)
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            document = serializer.save()
+
+            response_serializer = ProductDocumentSerializer(
+                document, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product document updated successfully.",
+                    "data": response_serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product document update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, document_id):
+        document = self.get_object(request, document_id)
+
+        serializer = ProductDocumentSerializer(
+            document, data=request.data, partial=True, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            product = serializer.validated_data.get("product", document.product)
+
+            if product.company_id != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Product does not belong to your company.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            document = serializer.save()
+
+            response_serializer = ProductDocumentSerializer(
+                document, context={"request": request}
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Product document updated successfully.",
+                    "data": response_serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Product document update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, document_id):
+        document = self.get_object(request, document_id)
+
+        document.is_active = False
+        document.save(update_fields=["is_active", "updated_at"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Product document deleted successfully.",
+                "data": None,
             },
             status=status.HTTP_200_OK,
         )

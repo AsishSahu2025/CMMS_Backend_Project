@@ -174,27 +174,34 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
 class ComponentStockMovementSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
+
     component_name = serializers.CharField(
         source="component.component_name", read_only=True
     )
+
     component_code = serializers.CharField(
         source="component.component_code", read_only=True
     )
+
     from_warehouse_name = serializers.CharField(
         source="from_warehouse.name", read_only=True
     )
+
     from_warehouse_code = serializers.CharField(
         source="from_warehouse.code", read_only=True
     )
+
     to_warehouse_name = serializers.CharField(
         source="to_warehouse.name", read_only=True
     )
+
     to_warehouse_code = serializers.CharField(
         source="to_warehouse.code", read_only=True
     )
 
     class Meta:
         model = ComponentStockMovement
+
         fields = [
             "id",
             "company",
@@ -210,9 +217,14 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "to_warehouse_name",
             "to_warehouse_code",
             "quantity",
+            "unit",
+            "batch_number",
+            "reference_number",
+            "transaction_date",
             "remarks",
             "created_at",
         ]
+
         read_only_fields = [
             "id",
             "company",
@@ -223,5 +235,7 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "from_warehouse_code",
             "to_warehouse_name",
             "to_warehouse_code",
+            "batch_number",
+            "reference_number",
             "created_at",
         ]

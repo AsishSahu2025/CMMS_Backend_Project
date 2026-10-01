@@ -1,8 +1,8 @@
 from django.contrib import admin
 
 from .models import (
-    ComponentCategory,
     Component,
+    ComponentCategory,
     ComponentDocument,
     ComponentWarehouseStock,
     ComponentStockMovement,
@@ -20,20 +20,23 @@ class ComponentCategoryAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
-    list_filter = (
-        "company",
-        "is_active",
-    )
     search_fields = (
         "name",
         "code",
         "description",
+        "company__company_name",
     )
+    list_filter = (
+        "is_active",
+        "created_at",
+    )
+    autocomplete_fields = ("company",)
     readonly_fields = (
         "code",
         "created_at",
         "updated_at",
     )
+    ordering = ("name",)
 
 
 @admin.register(Component)
@@ -41,44 +44,47 @@ class ComponentAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "company",
-        "category",
-        "component_name",
         "component_code",
+        "component_name",
+        "category",
         "part_number",
         "manufacturer",
+        "model_number",
         "unit_of_measure",
         "priority",
         "status",
         "target_completion",
         "is_active",
         "created_at",
+        "updated_at",
+    )
+    search_fields = (
+        "component_code",
+        "component_name",
+        "part_number",
+        "manufacturer",
+        "model_number",
+        "description",
+        "company__company_name",
     )
     list_filter = (
-        "company",
         "category",
         "unit_of_measure",
         "priority",
         "status",
         "is_active",
+        "created_at",
     )
-    search_fields = (
-        "component_name",
-        "component_code",
-        "part_number",
-        "manufacturer",
-        "model_number",
-        "description",
-        "responsible_engineer",
+    autocomplete_fields = (
+        "company",
+        "category",
     )
     readonly_fields = (
         "component_code",
         "created_at",
         "updated_at",
     )
-    autocomplete_fields = (
-        "company",
-        "category",
-    )
+    ordering = ("component_name",)
 
 
 @admin.register(ComponentDocument)
@@ -88,25 +94,28 @@ class ComponentDocumentAdmin(admin.ModelAdmin):
         "component",
         "document_type",
         "title",
+        "document",
         "is_active",
         "created_at",
         "updated_at",
+    )
+    search_fields = (
+        "component__component_code",
+        "component__component_name",
+        "title",
+        "description",
     )
     list_filter = (
         "document_type",
         "is_active",
+        "created_at",
     )
-    search_fields = (
-        "component__component_name",
-        "component__component_code",
-        "title",
-        "description",
-    )
+    autocomplete_fields = ("component",)
     readonly_fields = (
         "created_at",
         "updated_at",
     )
-    autocomplete_fields = ("component",)
+    ordering = ("-created_at",)
 
 
 @admin.register(ComponentWarehouseStock)
@@ -120,29 +129,22 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
         "shelf",
         "quantity",
         "reserved_quantity",
-        "available_quantity",
+        "available_quantity_display",
         "reorder_level",
         "maximum_stock_level",
-        "is_stock_low",
+        "stock_status",
         "created_at",
         "updated_at",
+    )
+    search_fields = (
+        "component__component_code",
+        "component__component_name",
+        "warehouse__name",
     )
     list_filter = (
         "warehouse",
         "department",
-        "rack",
-        "shelf",
-    )
-    search_fields = (
-        "component__component_name",
-        "component__component_code",
-        "warehouse__name",
-    )
-    readonly_fields = (
-        "available_quantity",
-        "is_stock_low",
         "created_at",
-        "updated_at",
     )
     autocomplete_fields = (
         "component",
@@ -151,35 +153,91 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
         "rack",
         "shelf",
     )
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+    ordering = ("-created_at",)
+
+    @admin.display(description="Available Quantity")
+    def available_quantity_display(self, obj):
+        return obj.available_quantity
+
+    @admin.display(description="Stock Status")
+    def stock_status(self, obj):
+        if obj.is_stock_low:
+            return "LOW"
+        return "AVAILABLE"
 
 
 @admin.register(ComponentStockMovement)
 class ComponentStockMovementAdmin(admin.ModelAdmin):
+
     list_display = (
         "id",
-        "company",
         "component",
         "movement_type",
         "from_warehouse",
         "to_warehouse",
         "quantity",
+        "unit",
+        "batch_number",
+        "reference_number",
+        "transaction_date",
         "created_at",
     )
+
     list_filter = (
-        "company",
         "movement_type",
+        "transaction_date",
         "from_warehouse",
         "to_warehouse",
     )
+
     search_fields = (
         "component__component_name",
         "component__component_code",
-        "remarks",
+        "batch_number",
+        "reference_number",
     )
-    readonly_fields = ("created_at",)
-    autocomplete_fields = (
-        "company",
-        "component",
-        "from_warehouse",
-        "to_warehouse",
+
+    readonly_fields = (
+        "batch_number",
+        "created_at",
+    )
+
+    fieldsets = (
+        (
+            "Movement Information",
+            {
+                "fields": (
+                    "company",
+                    "component",
+                    "movement_type",
+                    "from_warehouse",
+                    "to_warehouse",
+                    "quantity",
+                    "unit",
+                )
+            },
+        ),
+        (
+            "Tracking Information",
+            {
+                "fields": (
+                    "batch_number",
+                    "reference_number",
+                )
+            },
+        ),
+        (
+            "Transaction Information",
+            {
+                "fields": (
+                    "transaction_date",
+                    "remarks",
+                    "created_at",
+                )
+            },
+        ),
     )

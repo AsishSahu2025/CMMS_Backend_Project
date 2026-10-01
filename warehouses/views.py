@@ -1,5 +1,8 @@
 from django.db.models import Q
+from io import BytesIO
 
+from django.http import HttpResponse
+from openpyxl import Workbook
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -1833,3 +1836,188 @@ class BinDetailView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+# ==========================================================
+#                 WAREHOUSE EXPORT
+# ==========================================================
+
+
+class WarehouseExportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = Warehouse.objects.filter(company=request.user).select_related(
+            "company",
+            "warehouse_type",
+            "parent_warehouse",
+        )
+
+        search = request.query_params.get("search")
+        warehouse_type = request.query_params.get("warehouse_type")
+        warehouse_status = request.query_params.get("status")
+        is_active = request.query_params.get("is_active")
+
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(address__icontains=search)
+                | Q(city__icontains=search)
+                | Q(district__icontains=search)
+                | Q(state__icontains=search)
+                | Q(pin_code__icontains=search)
+                | Q(manager_name__icontains=search)
+            )
+
+        if warehouse_type:
+            queryset = queryset.filter(warehouse_type_id=warehouse_type)
+
+        if warehouse_status:
+            queryset = queryset.filter(status=warehouse_status)
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Warehouses"
+
+        headers = [
+            "ID",
+            "Company",
+            "Warehouse Type",
+            "Warehouse Name",
+            "Warehouse Code",
+            "Status",
+            "Parent Warehouse",
+            "Business Unit",
+            "Address",
+            "City",
+            "District",
+            "State",
+            "PIN Code",
+            "Country",
+            "Latitude",
+            "Longitude",
+            "Geofence Radius",
+            "Manager Name",
+            "Manager Employee ID",
+            "Manager Mobile",
+            "Manager Email",
+            "Alternate Contact Name",
+            "Alternate Contact Mobile",
+            "Total Area",
+            "Storage Capacity",
+            "Current Utilization",
+            "Number of Racks",
+            "Number of Bins",
+            "Inventory Categories Allowed",
+            "Batch Tracking",
+            "Serial Tracking",
+            "Lot Tracking",
+            "Issue Method",
+            "Minimum Stock Control",
+            "Reorder Control",
+            "Negative Stock Allowed",
+            "Receiving Enabled",
+            "Dispatch Enabled",
+            "Warehouse Transfer Enabled",
+            "Customer Dispatch Enabled",
+            "Return Receiving Enabled",
+            "Manufacturing Issue Enabled",
+            "Active",
+            "Created At",
+            "Updated At",
+        ]
+
+        worksheet.append(headers)
+
+        for warehouse in queryset:
+            worksheet.append(
+                [
+                    warehouse.id,
+                    warehouse.company.company_name if warehouse.company else "",
+                    warehouse.warehouse_type.name if warehouse.warehouse_type else "",
+                    warehouse.name,
+                    warehouse.code,
+                    warehouse.get_status_display(),
+                    (
+                        warehouse.parent_warehouse.name
+                        if warehouse.parent_warehouse
+                        else ""
+                    ),
+                    warehouse.business_unit,
+                    warehouse.address,
+                    warehouse.city,
+                    warehouse.district,
+                    warehouse.state,
+                    warehouse.pin_code,
+                    warehouse.country,
+                    warehouse.latitude,
+                    warehouse.longitude,
+                    warehouse.geofence_radius,
+                    warehouse.manager_name,
+                    warehouse.manager_employee_id,
+                    warehouse.manager_mobile,
+                    warehouse.manager_email,
+                    warehouse.alternate_contact_name,
+                    warehouse.alternate_contact_mobile,
+                    warehouse.total_area,
+                    warehouse.storage_capacity,
+                    warehouse.current_utilization,
+                    warehouse.number_of_racks,
+                    warehouse.number_of_bins,
+                    ", ".join(warehouse.inventory_categories_allowed or []),
+                    "Yes" if warehouse.batch_tracking else "No",
+                    "Yes" if warehouse.serial_tracking else "No",
+                    "Yes" if warehouse.lot_tracking else "No",
+                    warehouse.get_issue_method_display(),
+                    "Yes" if warehouse.minimum_stock_control else "No",
+                    "Yes" if warehouse.reorder_control else "No",
+                    "Yes" if warehouse.negative_stock_allowed else "No",
+                    "Yes" if warehouse.receiving_enabled else "No",
+                    "Yes" if warehouse.dispatch_enabled else "No",
+                    "Yes" if warehouse.warehouse_transfer_enabled else "No",
+                    "Yes" if warehouse.customer_dispatch_enabled else "No",
+                    "Yes" if warehouse.return_receiving_enabled else "No",
+                    "Yes" if warehouse.manufacturing_issue_enabled else "No",
+                    "Yes" if warehouse.is_active else "No",
+                    (
+                        warehouse.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                        if warehouse.created_at
+                        else ""
+                    ),
+                    (
+                        warehouse.updated_at.strftime("%Y-%m-%d %H:%M:%S")
+                        if warehouse.updated_at
+                        else ""
+                    ),
+                ]
+            )
+
+        for column in worksheet.columns:
+            max_length = 0
+            column_letter = column[0].column_letter
+
+            for cell in column:
+                if cell.value is not None:
+                    max_length = max(max_length, len(str(cell.value)))
+
+            worksheet.column_dimensions[column_letter].width = min(max_length + 2, 40)
+
+        worksheet.freeze_panes = "A2"
+        worksheet.auto_filter.ref = worksheet.dimensions
+
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+
+        response = HttpResponse(
+            output.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        response["Content-Disposition"] = 'attachment; filename="warehouses.xlsx"'
+
+        return response

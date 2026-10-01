@@ -1,6 +1,5 @@
 from django.db import models
 from django.core.exceptions import ValidationError
-
 from organizations.models import Company
 from warehouses.models import Warehouse, WarehouseDepartment, Rack, Shelf
 

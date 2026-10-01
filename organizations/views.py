@@ -1,18 +1,13 @@
 import random
-
 from django.contrib.auth.hashers import check_password
-
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
-
 from .models import Company
 from .serializers import CompanySerializer
 from .authentication import CustomJWTAuthentication
-
 from django.core.mail import send_mail
 from django.conf import settings
 
@@ -207,6 +202,7 @@ class ForgotPasswordView(APIView):
 # ====================================================
 #                   RESET PASSWORD
 # ====================================================
+
 
 class ResetPasswordView(APIView):
 

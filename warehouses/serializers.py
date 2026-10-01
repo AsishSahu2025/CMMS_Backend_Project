@@ -1,225 +1,300 @@
 from rest_framework import serializers
-from .models import Warehouse, WarehouseDepartment, Rack, Shelf
+from .models import (
+    WarehouseType,
+    Warehouse,
+    WarehouseDocument,
+    WarehouseDepartment,
+    Rack,
+    Shelf,
+    Bin,
+)
 
 
-from rest_framework import serializers
+# ==========================================================
+#                  WAREHOUSE TYPE SERIALIZER
+# ==========================================================
+class WarehouseTypeSerializer(serializers.ModelSerializer):
 
-from .models import WarehouseType
-
-# =============================================================
-#                    WAREHOUSE TYPE SERIALIZER
-# =============================================================
-class WarehouseTypeCreateSerializer(serializers.ModelSerializer):
-
-    company = serializers.PrimaryKeyRelatedField(
-        read_only=True
-    )
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
 
     class Meta:
         model = WarehouseType
-        fields = (
+        fields = [
             "id",
             "company",
-            "name",
-            "description",
-            "is_active",
-            "created_at",
-            "updated_at",
-        )
-
-        read_only_fields = (
-            "id",
-            "company",
-            "created_at",
-            "updated_at",
-        )
-
-    def validate_name(self, value):
-        company = self.context["request"].user
-
-        if WarehouseType.objects.filter(
-            company=company,
-            name__iexact=value
-        ).exists():
-            raise serializers.ValidationError(
-                "Warehouse type with this name already exists."
-            )
-
-        return value
-
-    def create(self, validated_data):
-        company = self.context["request"].user
-
-        return WarehouseType.objects.create(
-            company=company,
-            **validated_data
-        )
-
-
-class WarehouseTypeUpdateSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = WarehouseType
-        fields = (
-            "name",
-            "description",
-            "is_active",
-        )
-
-    def validate_name(self, value):
-        company = self.instance.company
-
-        if WarehouseType.objects.filter(
-            company=company,
-            name__iexact=value
-        ).exclude(
-            id=self.instance.id
-        ).exists():
-            raise serializers.ValidationError(
-                "Warehouse type with this name already exists."
-            )
-
-        return value
-
-
-class WarehouseTypeListSerializer(serializers.ModelSerializer):
-
-    company_name = serializers.CharField(
-        source="company.company_name",
-        read_only=True
-    )
-
-    class Meta:
-        model = WarehouseType
-        fields = (
-            "id",
             "company_name",
             "name",
             "description",
             "is_active",
             "created_at",
             "updated_at",
-        )
-
-
-class WarehouseTypeDetailSerializer(serializers.ModelSerializer):
-
-    company_name = serializers.CharField(
-        source="company.company_name",
-        read_only=True
-    )
-
-    class Meta:
-        model = WarehouseType
-        fields = (
-            "id",
-            "company_name",
-            "name",
-            "description",
-            "is_active",
-            "created_at",
-            "updated_at",
-        )
-
-
-class WarehouseTypeDeleteSerializer(serializers.Serializer):
-    pass
-
-# =============================================================
-#                    WAREHOUSE SERIALIZER
-# =============================================================
-class WarehouseSerializer(serializers.ModelSerializer):
-
-    company_name = serializers.CharField(
-        source="company.company_name",
-        read_only=True,
-    )
-
-    warehouse_type_name = serializers.CharField(
-        source="warehouse_type.name",
-        read_only=True,
-        allow_null=True,
-    )
-
-    class Meta:
-        model = Warehouse
-        fields = "__all__"
-
+        ]
         read_only_fields = [
-            "company",
+            "id",
+            "company_name",
             "created_at",
             "updated_at",
         ]
 
     def validate(self, attrs):
+        company = attrs.get("company", getattr(self.instance, "company", None))
+        name = attrs.get("name", getattr(self.instance, "name", None))
 
-        company = self.context["request"].user
+        if company and name:
+            queryset = WarehouseType.objects.filter(company=company, name=name)
+
+            if self.instance:
+                queryset = queryset.exclude(pk=self.instance.pk)
+
+            if queryset.exists():
+                raise serializers.ValidationError(
+                    {"name": "This warehouse type already exists for this company."}
+                )
+
+        return attrs
+
+
+# ==========================================================
+#                    WAREHOUSE SERIALIZER
+# ==========================================================
+class WarehouseSerializer(serializers.ModelSerializer):
+
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
+
+    warehouse_type_name = serializers.CharField(
+        source="warehouse_type.name", read_only=True
+    )
+
+    parent_warehouse_name = serializers.CharField(
+        source="parent_warehouse.name", read_only=True
+    )
+
+    class Meta:
+        model = Warehouse
+        fields = [
+            "id",
+            "company",
+            "company_name",
+            "warehouse_type",
+            "warehouse_type_name",
+            "name",
+            "code",
+            "status",
+            "parent_warehouse",
+            "parent_warehouse_name",
+            "business_unit",
+            "address",
+            "city",
+            "district",
+            "state",
+            "pin_code",
+            "country",
+            "latitude",
+            "longitude",
+            "geofence_radius",
+            "manager_name",
+            "manager_employee_id",
+            "manager_mobile",
+            "manager_email",
+            "alternate_contact_name",
+            "alternate_contact_mobile",
+            "total_area",
+            "storage_capacity",
+            "current_utilization",
+            "number_of_racks",
+            "number_of_bins",
+            "inventory_categories_allowed",
+            "batch_tracking",
+            "serial_tracking",
+            "lot_tracking",
+            "issue_method",
+            "minimum_stock_control",
+            "reorder_control",
+            "negative_stock_allowed",
+            "receiving_enabled",
+            "dispatch_enabled",
+            "warehouse_transfer_enabled",
+            "customer_dispatch_enabled",
+            "return_receiving_enabled",
+            "manufacturing_issue_enabled",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "company_name",
+            "warehouse_type_name",
+            "code",
+            "parent_warehouse_name",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate(self, attrs):
+        company = attrs.get("company", getattr(self.instance, "company", None))
 
         warehouse_type = attrs.get(
-            "warehouse_type",
-            self.instance.warehouse_type if self.instance else None,
+            "warehouse_type", getattr(self.instance, "warehouse_type", None)
         )
 
-        if warehouse_type and warehouse_type.company_id != company.id:
+        parent_warehouse = attrs.get(
+            "parent_warehouse", getattr(self.instance, "parent_warehouse", None)
+        )
+
+        name = attrs.get("name", getattr(self.instance, "name", None))
+
+        if warehouse_type and company:
+            if warehouse_type.company_id != company.id:
+                raise serializers.ValidationError(
+                    {
+                        "warehouse_type": "Warehouse type must belong to the selected company."
+                    }
+                )
+
+        if parent_warehouse and company:
+            if parent_warehouse.company_id != company.id:
+                raise serializers.ValidationError(
+                    {
+                        "parent_warehouse": "Parent warehouse must belong to the selected company."
+                    }
+                )
+
+        if parent_warehouse and self.instance:
+            if parent_warehouse.id == self.instance.id:
+                raise serializers.ValidationError(
+                    {"parent_warehouse": "A warehouse cannot be its own parent."}
+                )
+
+        if company and name:
+            queryset = Warehouse.objects.filter(company=company, name=name)
+
+            if self.instance:
+                queryset = queryset.exclude(pk=self.instance.pk)
+
+            if queryset.exists():
+                raise serializers.ValidationError(
+                    {"name": "This warehouse already exists for this company."}
+                )
+
+        current_utilization = attrs.get(
+            "current_utilization", getattr(self.instance, "current_utilization", 0)
+        )
+
+        if current_utilization < 0:
             raise serializers.ValidationError(
-                {"warehouse_type": "Invalid warehouse type."}
+                {"current_utilization": "Current utilization cannot be negative."}
+            )
+
+        if current_utilization > 100:
+            raise serializers.ValidationError(
+                {
+                    "current_utilization": "Current utilization cannot be greater than 100."
+                }
+            )
+
+        geofence_radius = attrs.get(
+            "geofence_radius", getattr(self.instance, "geofence_radius", None)
+        )
+
+        if geofence_radius is not None and geofence_radius < 0:
+            raise serializers.ValidationError(
+                {"geofence_radius": "Geofence radius cannot be negative."}
             )
 
         return attrs
 
 
-# =============================================================
-#              WAREHOUSE DEPARTMENT SERIALIZER
-# =============================================================
-class WarehouseDepartmentSerializer(serializers.ModelSerializer):
+# ==========================================================
+#                WAREHOUSE DOCUMENT SERIALIZER
+# ==========================================================
+class WarehouseDocumentSerializer(serializers.ModelSerializer):
 
-    warehouse_name = serializers.CharField(
-        source="warehouse.name",
-        read_only=True,
-    )
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
 
-    company_name = serializers.CharField(
-        source="warehouse.company.company_name",
-        read_only=True,
+    document_type_display = serializers.CharField(
+        source="get_document_type_display", read_only=True
     )
 
     class Meta:
-        model = WarehouseDepartment
-        fields = "__all__"
-
+        model = WarehouseDocument
+        fields = [
+            "id",
+            "warehouse",
+            "warehouse_name",
+            "document_type",
+            "document_type_display",
+            "document",
+            "description",
+            "created_at",
+            "updated_at",
+        ]
         read_only_fields = [
+            "id",
+            "warehouse_name",
+            "document_type_display",
             "created_at",
             "updated_at",
         ]
 
     def validate(self, attrs):
+        warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
 
-        request = self.context["request"]
-        company = request.user
+        if warehouse and self.request_company:
+            if warehouse.company_id != self.request_company.id:
+                raise serializers.ValidationError(
+                    {"warehouse": "Warehouse does not belong to your company."}
+                )
 
-        warehouse = attrs.get(
+        return attrs
+
+    @property
+    def request_company(self):
+        request = self.context.get("request")
+
+        if request and request.user and request.user.is_authenticated:
+            return request.user
+
+        return None
+
+
+# ==========================================================
+#              WAREHOUSE DEPARTMENT SERIALIZER
+# ==========================================================
+class WarehouseDepartmentSerializer(serializers.ModelSerializer):
+
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+
+    class Meta:
+        model = WarehouseDepartment
+        fields = [
+            "id",
             "warehouse",
-            self.instance.warehouse if self.instance else None,
-        )
-
-        if warehouse and warehouse.company_id != company.id:
-            raise serializers.ValidationError(
-                {
-                    "warehouse": "Invalid warehouse. "
-                    "The selected warehouse does not "
-                    "belong to your company."
-                }
-            )
-
-        name = attrs.get(
+            "warehouse_name",
             "name",
-            self.instance.name if self.instance else None,
-        )
+            "code",
+            "description",
+            "photo",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "warehouse_name",
+            "code",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate(self, attrs):
+        warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
+
+        name = attrs.get("name", getattr(self.instance, "name", None))
 
         if warehouse and name:
             queryset = WarehouseDepartment.objects.filter(
-                warehouse=warehouse,
-                name__iexact=name,
+                warehouse=warehouse, name=name
             )
 
             if self.instance:
@@ -227,62 +302,64 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
 
             if queryset.exists():
                 raise serializers.ValidationError(
-                    {
-                        "name": "This department already exists "
-                        "in the selected warehouse."
-                    }
+                    {"name": "This department already exists in this warehouse."}
                 )
 
         return attrs
 
 
-# =============================================================
-#                       RACK SERIALIZER
-# =============================================================
+# ==========================================================
+#                     RACK SERIALIZER
+# ==========================================================
 class RackSerializer(serializers.ModelSerializer):
 
-    company_name = serializers.CharField(
-        source="company.company_name",
-        read_only=True,
-    )
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
 
-    warehouse_name = serializers.CharField(
-        source="warehouse.name",
-        read_only=True,
-    )
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
 
-    department_name = serializers.CharField(
-        source="department.name",
-        read_only=True,
-        allow_null=True,
-    )
+    department_name = serializers.CharField(source="department.name", read_only=True)
 
     class Meta:
         model = Rack
-        fields = "__all__"
-
-        read_only_fields = [
+        fields = [
+            "id",
             "company",
+            "company_name",
+            "warehouse",
+            "warehouse_name",
+            "department",
+            "department_name",
+            "name",
+            "code",
+            "description",
+            "photo",
+            "capacity",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "company_name",
+            "warehouse_name",
+            "department_name",
+            "code",
             "created_at",
             "updated_at",
         ]
 
     def validate(self, attrs):
+        company = attrs.get("company", getattr(self.instance, "company", None))
 
-        company = self.context["request"].user
+        warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
 
-        warehouse = attrs.get(
-            "warehouse",
-            self.instance.warehouse if self.instance else None,
-        )
+        department = attrs.get("department", getattr(self.instance, "department", None))
 
-        department = attrs.get(
-            "department",
-            self.instance.department if self.instance else None,
-        )
-
-        if warehouse and warehouse.company_id != company.id:
-            raise serializers.ValidationError({"warehouse": "Invalid warehouse."})
+        if warehouse and company:
+            if warehouse.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"warehouse": "Warehouse must belong to the selected company."}
+                )
 
         if department and warehouse:
             if department.warehouse_id != warehouse.id:
@@ -290,93 +367,128 @@ class RackSerializer(serializers.ModelSerializer):
                     {"department": "Department must belong to the selected warehouse."}
                 )
 
-        code = attrs.get(
-            "code",
-            self.instance.code if self.instance else None,
-        )
-
-        if warehouse and code:
-            queryset = Rack.objects.filter(
-                warehouse=warehouse,
-                code__iexact=code,
-            )
-
-            if self.instance:
-                queryset = queryset.exclude(pk=self.instance.pk)
-
-            if queryset.exists():
-                raise serializers.ValidationError(
-                    {
-                        "code": "A rack with this code already "
-                        "exists in the selected warehouse."
-                    }
-                )
-
         return attrs
 
 
-# =============================================================
-#                       SHELF SERIALIZER
-# =============================================================
+# ==========================================================
+#                     SHELF SERIALIZER
+# ==========================================================
 class ShelfSerializer(serializers.ModelSerializer):
 
-    company_name = serializers.CharField(
-        source="company.company_name",
-        read_only=True,
-    )
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
 
-    rack_name = serializers.CharField(
-        source="rack.name",
-        read_only=True,
-    )
+    rack_name = serializers.CharField(source="rack.name", read_only=True)
 
-    rack_code = serializers.CharField(
-        source="rack.code",
-        read_only=True,
-    )
+    rack_code = serializers.CharField(source="rack.code", read_only=True)
+
+    warehouse_name = serializers.CharField(source="rack.warehouse.name", read_only=True)
 
     class Meta:
         model = Shelf
-        fields = "__all__"
-
-        read_only_fields = [
+        fields = [
+            "id",
             "company",
+            "company_name",
+            "rack",
+            "rack_name",
+            "rack_code",
+            "warehouse_name",
+            "name",
+            "code",
+            "description",
+            "photo",
+            "capacity",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "company_name",
+            "rack_name",
+            "rack_code",
+            "warehouse_name",
+            "code",
             "created_at",
             "updated_at",
         ]
 
     def validate(self, attrs):
+        company = attrs.get("company", getattr(self.instance, "company", None))
 
-        company = self.context["request"].user
+        rack = attrs.get("rack", getattr(self.instance, "rack", None))
 
-        rack = attrs.get(
-            "rack",
-            self.instance.rack if self.instance else None,
-        )
-
-        if rack and rack.company_id != company.id:
-            raise serializers.ValidationError({"rack": "Invalid rack."})
-
-        code = attrs.get(
-            "code",
-            self.instance.code if self.instance else None,
-        )
-
-        if rack and code:
-            queryset = Shelf.objects.filter(
-                rack=rack,
-                code__iexact=code,
-            )
-
-            if self.instance:
-                queryset = queryset.exclude(pk=self.instance.pk)
-
-            if queryset.exists():
+        if rack and company:
+            if rack.company_id != company.id:
                 raise serializers.ValidationError(
-                    {
-                        "code": "A shelf with this code already "
-                        "exists in the selected rack."
-                    }
+                    {"rack": "Rack must belong to the selected company."}
+                )
+
+        return attrs
+
+
+# ==========================================================
+#                      BIN SERIALIZER
+# ==========================================================
+class BinSerializer(serializers.ModelSerializer):
+
+    company_name = serializers.CharField(source="company.company_name", read_only=True)
+
+    shelf_name = serializers.CharField(source="shelf.name", read_only=True)
+
+    shelf_code = serializers.CharField(source="shelf.code", read_only=True)
+
+    rack_name = serializers.CharField(source="shelf.rack.name", read_only=True)
+
+    rack_code = serializers.CharField(source="shelf.rack.code", read_only=True)
+
+    warehouse_name = serializers.CharField(
+        source="shelf.rack.warehouse.name", read_only=True
+    )
+
+    class Meta:
+        model = Bin
+        fields = [
+            "id",
+            "company",
+            "company_name",
+            "shelf",
+            "shelf_name",
+            "shelf_code",
+            "rack_name",
+            "rack_code",
+            "warehouse_name",
+            "name",
+            "code",
+            "description",
+            "photo",
+            "capacity",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "company_name",
+            "shelf_name",
+            "shelf_code",
+            "rack_name",
+            "rack_code",
+            "warehouse_name",
+            "code",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate(self, attrs):
+        company = attrs.get("company", getattr(self.instance, "company", None))
+
+        shelf = attrs.get("shelf", getattr(self.instance, "shelf", None))
+
+        if shelf and company:
+            if shelf.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"shelf": "Shelf must belong to the selected company."}
                 )
 
         return attrs

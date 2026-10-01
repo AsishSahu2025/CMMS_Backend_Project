@@ -1,5 +1,13 @@
 from django.contrib import admin
-from .models import Warehouse, WarehouseDepartment, WarehouseType, Rack, Shelf
+from .models import (
+    Warehouse,
+    WarehouseDepartment,
+    WarehouseType,
+    WarehouseDocument,
+    Rack,
+    Shelf,
+    Bin,
+)
 
 
 # =======================================================
@@ -50,8 +58,13 @@ class WarehouseAdmin(admin.ModelAdmin):
         "name",
         "code",
         "warehouse_type",
-        "address",
-        "capacity",
+        "status",
+        "city",
+        "state",
+        "storage_capacity",
+        "current_utilization",
+        "number_of_racks",
+        "number_of_bins",
         "is_active",
         "created_at",
         "updated_at",
@@ -61,13 +74,33 @@ class WarehouseAdmin(admin.ModelAdmin):
         "name",
         "code",
         "address",
+        "city",
+        "district",
+        "state",
+        "pin_code",
+        "manager_name",
+        "manager_mobile",
         "warehouse_type__name",
         "company__company_name",
     )
 
     list_filter = (
         "warehouse_type",
+        "status",
         "is_active",
+        "issue_method",
+        "batch_tracking",
+        "serial_tracking",
+        "lot_tracking",
+        "minimum_stock_control",
+        "reorder_control",
+        "negative_stock_allowed",
+        "receiving_enabled",
+        "dispatch_enabled",
+        "warehouse_transfer_enabled",
+        "customer_dispatch_enabled",
+        "return_receiving_enabled",
+        "manufacturing_issue_enabled",
         "created_at",
         "updated_at",
         "company",
@@ -83,7 +116,45 @@ class WarehouseAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "warehouse_type",
+        "parent_warehouse",
     )
+
+
+# =======================================================
+#              WAREHOUSE DOCUMENT ADMIN
+# =======================================================
+@admin.register(WarehouseDocument)
+class WarehouseDocumentAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "warehouse",
+        "document_type",
+        "document",
+        "created_at",
+        "updated_at",
+    )
+
+    search_fields = (
+        "warehouse__name",
+        "warehouse__code",
+        "description",
+    )
+
+    list_filter = (
+        "document_type",
+        "created_at",
+        "updated_at",
+    )
+
+    ordering = ("-created_at",)
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+
+    autocomplete_fields = ("warehouse",)
 
 
 # =======================================================
@@ -97,6 +168,7 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
         "warehouse",
         "name",
         "code",
+        "photo",
         "is_active",
         "created_at",
         "updated_at",
@@ -107,6 +179,7 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
         "code",
         "description",
         "warehouse__name",
+        "warehouse__code",
     )
 
     list_filter = (
@@ -142,6 +215,7 @@ class RackAdmin(admin.ModelAdmin):
         "department",
         "name",
         "code",
+        "photo",
         "capacity",
         "is_active",
         "created_at",
@@ -153,6 +227,7 @@ class RackAdmin(admin.ModelAdmin):
         "code",
         "description",
         "warehouse__name",
+        "warehouse__code",
         "department__name",
         "company__company_name",
     )
@@ -195,6 +270,7 @@ class ShelfAdmin(admin.ModelAdmin):
         "rack",
         "name",
         "code",
+        "photo",
         "capacity",
         "is_active",
         "created_at",
@@ -231,4 +307,58 @@ class ShelfAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "rack",
+    )
+
+
+# =======================================================
+#                       BIN ADMIN
+# =======================================================
+@admin.register(Bin)
+class BinAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "company",
+        "shelf",
+        "name",
+        "code",
+        "photo",
+        "capacity",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    search_fields = (
+        "name",
+        "code",
+        "description",
+        "shelf__name",
+        "shelf__code",
+        "shelf__rack__name",
+        "shelf__rack__code",
+        "company__company_name",
+    )
+
+    list_filter = (
+        "company",
+        "shelf",
+        "is_active",
+        "created_at",
+        "updated_at",
+    )
+
+    ordering = (
+        "shelf",
+        "name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+
+    autocomplete_fields = (
+        "company",
+        "shelf",
     )

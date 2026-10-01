@@ -1,86 +1,59 @@
-from django.db import models
-from django.http import HttpResponse
+from django.db.models import Q
 
+from rest_framework.views import APIView
+from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
-from rest_framework.generics import get_object_or_404
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
-from openpyxl import Workbook
+from .models import (
+    WarehouseType,
+    Warehouse,
+    WarehouseDocument,
+    WarehouseDepartment,
+    Rack,
+    Shelf,
+    Bin,
+)
 
-from .models import Warehouse, WarehouseDepartment, Rack, Shelf, WarehouseType
 from .serializers import (
-    WarehouseTypeCreateSerializer,
-    WarehouseTypeUpdateSerializer,
-    WarehouseTypeListSerializer,
-    WarehouseTypeDetailSerializer,
+    WarehouseTypeSerializer,
     WarehouseSerializer,
+    WarehouseDocumentSerializer,
     WarehouseDepartmentSerializer,
     RackSerializer,
     ShelfSerializer,
+    BinSerializer,
 )
 
-# =======================================================
-#              CREATE WAREHOUSE TYPE
-# =======================================================
 
-class WarehouseTypeAddAPIView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-
-        serializer = WarehouseTypeCreateSerializer(
-            data=request.data, context={"request": request}
-        )
-
-        if serializer.is_valid():
-
-            warehouse_type = serializer.save()
-
-            return Response(
-                {
-                    "success": True,
-                    "message": "Warehouse type created successfully.",
-                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
-                },
-                status=status.HTTP_201_CREATED,
-            )
-
-        return Response(
-            {
-                "success": False,
-                "message": "Validation error.",
-                "errors": serializer.errors,
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-# =======================================================
-#              WAREHOUSE TYPE LIST
-# =======================================================
-class AllWarehouseTypeView(APIView):
+# ==========================================================
+#                  WAREHOUSE TYPE LIST / CREATE
+# ==========================================================
+class WarehouseTypeListCreateView(APIView):
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        warehouse_types = WarehouseType.objects.filter(company=request.user)
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            warehouse_types = warehouse_types.filter(
-                is_active=is_active.lower() == "true"
-            )
+        queryset = WarehouseType.objects.filter(company=request.user).order_by("name")
 
         search = request.query_params.get("search")
 
         if search:
-            warehouse_types = warehouse_types.filter(name__icontains=search)
+            queryset = queryset.filter(
+                Q(name__icontains=search) | Q(description__icontains=search)
+            )
 
-        serializer = WarehouseTypeListSerializer(warehouse_types, many=True)
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        serializer = WarehouseTypeSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -91,18 +64,69 @@ class AllWarehouseTypeView(APIView):
             status=status.HTTP_200_OK,
         )
 
-# =======================================================
-#              WAREHOUSE TYPE DETAILS
-# =======================================================
+    def post(self, request):
+        serializer = WarehouseTypeSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            warehouse_type = serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse type created successfully.",
+                    "data": WarehouseTypeSerializer(
+                        warehouse_type,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse type creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#                  WAREHOUSE TYPE DETAIL
+# ==========================================================
 class WarehouseTypeDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    def get_object(self, request, pk):
+        try:
+            return WarehouseType.objects.get(
+                pk=pk,
+                company=request.user,
+            )
+        except WarehouseType.DoesNotExist:
+            return None
+
     def get(self, request, pk):
+        warehouse_type = self.get_object(request, pk)
 
-        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+        if not warehouse_type:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse type not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
-        serializer = WarehouseTypeDetailSerializer(warehouse_type)
+        serializer = WarehouseTypeSerializer(
+            warehouse_type,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -113,28 +137,32 @@ class WarehouseTypeDetailView(APIView):
             status=status.HTTP_200_OK,
         )
 
-# =======================================================
-#               WAREHOUSE TYPE UPDATE
-# =======================================================
-class WarehouseTypeUpdateView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
     def put(self, request, pk):
+        warehouse_type = self.get_object(request, pk)
 
-        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+        if not warehouse_type:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse type not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
-        serializer = WarehouseTypeUpdateSerializer(warehouse_type, data=request.data)
+        serializer = WarehouseTypeSerializer(
+            warehouse_type,
+            data=request.data,
+            context={"request": request},
+        )
 
         if serializer.is_valid():
-
-            warehouse_type = serializer.save()
+            serializer.save(company=request.user)
 
             return Response(
                 {
                     "success": True,
                     "message": "Warehouse type updated successfully.",
-                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
+                    "data": serializer.data,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -142,29 +170,39 @@ class WarehouseTypeUpdateView(APIView):
         return Response(
             {
                 "success": False,
-                "message": "Validation error.",
+                "message": "Warehouse type update failed.",
                 "errors": serializer.errors,
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
 
     def patch(self, request, pk):
+        warehouse_type = self.get_object(request, pk)
 
-        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+        if not warehouse_type:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse type not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
-        serializer = WarehouseTypeUpdateSerializer(
-            warehouse_type, data=request.data, partial=True
+        serializer = WarehouseTypeSerializer(
+            warehouse_type,
+            data=request.data,
+            partial=True,
+            context={"request": request},
         )
 
         if serializer.is_valid():
-
-            warehouse_type = serializer.save()
+            serializer.save(company=request.user)
 
             return Response(
                 {
                     "success": True,
                     "message": "Warehouse type updated successfully.",
-                    "data": WarehouseTypeDetailSerializer(warehouse_type).data,
+                    "data": serializer.data,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -172,22 +210,23 @@ class WarehouseTypeUpdateView(APIView):
         return Response(
             {
                 "success": False,
-                "message": "Validation error.",
+                "message": "Warehouse type update failed.",
                 "errors": serializer.errors,
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-# =======================================================
-#               WAREHOUSE TYPE DELETE
-# =======================================================
-class WarehouseTypeDeleteView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
     def delete(self, request, pk):
+        warehouse_type = self.get_object(request, pk)
 
-        warehouse_type = get_object_or_404(WarehouseType, id=pk, company=request.user)
+        if not warehouse_type:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse type not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         warehouse_type.delete()
 
@@ -200,68 +239,63 @@ class WarehouseTypeDeleteView(APIView):
         )
 
 
-# =======================================================
-#                    CREATE WAREHOUSE
-# =======================================================
-class WarehouseCreateAPIView(APIView):
+# ==========================================================
+#                  WAREHOUSE LIST / CREATE
+# ==========================================================
+class WarehouseListCreateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
-    def post(self, request):
-        serializer = WarehouseSerializer(
-            data=request.data,
-            context={"request": request},
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save(company=request.user)
-
-        return Response(
-            {
-                "success": True,
-                "message": "Warehouse created successfully.",
-                "data": WarehouseSerializer(
-                    serializer.instance,
-                    context={"request": request},
-                ).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-# =======================================================
-#                    GET WAREHOUSES
-# =======================================================
-class WarehouseListAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request):
         queryset = (
             Warehouse.objects.filter(company=request.user)
-            .select_related("company", "warehouse_type")
+            .select_related(
+                "company",
+                "warehouse_type",
+                "parent_warehouse",
+            )
             .order_by("-created_at")
         )
 
+        search = request.query_params.get("search")
+
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(address__icontains=search)
+                | Q(city__icontains=search)
+                | Q(district__icontains=search)
+                | Q(state__icontains=search)
+                | Q(pin_code__icontains=search)
+                | Q(manager_name__icontains=search)
+            )
+
         warehouse_type = request.query_params.get("warehouse_type")
+
         if warehouse_type:
             queryset = queryset.filter(warehouse_type_id=warehouse_type)
 
-        is_active = request.query_params.get("is_active")
-        if is_active is not None:
-            if is_active.lower() == "true":
-                queryset = queryset.filter(is_active=True)
-            elif is_active.lower() == "false":
-                queryset = queryset.filter(is_active=False)
+        warehouse_status = request.query_params.get("status")
 
-        search = request.query_params.get("search")
-        if search:
-            queryset = queryset.filter(
-                models.Q(name__icontains=search)
-                | models.Q(code__icontains=search)
-                | models.Q(address__icontains=search)
-                | models.Q(warehouse_type__name__icontains=search)
-            )
+        if warehouse_status:
+            queryset = queryset.filter(status=warehouse_status)
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
 
         serializer = WarehouseSerializer(
-            queryset, many=True, context={"request": request}
+            queryset,
+            many=True,
+            context={"request": request},
         )
 
         return Response(
@@ -273,21 +307,79 @@ class WarehouseListAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
-
-# =======================================================
-#                   GET SINGLE WAREHOUSE
-# =======================================================
-class WarehouseDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, pk):
-        warehouse = get_object_or_404(
-            Warehouse.objects.select_related("company", "warehouse_type"),
-            pk=pk,
-            company=request.user,
+    def post(self, request):
+        serializer = WarehouseSerializer(
+            data=request.data,
+            context={"request": request},
         )
 
-        serializer = WarehouseSerializer(warehouse, context={"request": request})
+        if serializer.is_valid():
+            warehouse = serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse created successfully.",
+                    "data": WarehouseSerializer(
+                        warehouse,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#                  WAREHOUSE DETAIL
+# ==========================================================
+class WarehouseDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return Warehouse.objects.select_related(
+                "company",
+                "warehouse_type",
+                "parent_warehouse",
+            ).get(
+                pk=pk,
+                company=request.user,
+            )
+        except Warehouse.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        warehouse = self.get_object(request, pk)
+
+        if not warehouse:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseSerializer(
+            warehouse,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -298,37 +390,56 @@ class WarehouseDetailAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
-
-# =======================================================
-#                    UPDATE WAREHOUSE
-# =======================================================
-class WarehouseUpdateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def put(self, request, pk):
-        warehouse = get_object_or_404(Warehouse, pk=pk, company=request.user)
+        warehouse = self.get_object(request, pk)
+
+        if not warehouse:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = WarehouseSerializer(
             warehouse,
             data=request.data,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        warehouse = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Warehouse updated successfully.",
-                "data": WarehouseSerializer(
-                    warehouse, context={"request": request}
-                ).data,
+                "success": False,
+                "message": "Warehouse update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     def patch(self, request, pk):
-        warehouse = get_object_or_404(Warehouse, pk=pk, company=request.user)
+        warehouse = self.get_object(request, pk)
+
+        if not warehouse:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = WarehouseSerializer(
             warehouse,
@@ -336,163 +447,345 @@ class WarehouseUpdateAPIView(APIView):
             partial=True,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        warehouse = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Warehouse updated successfully.",
-                "data": WarehouseSerializer(
-                    warehouse, context={"request": request}
-                ).data,
+                "success": False,
+                "message": "Warehouse update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
-
-# =======================================================
-#                    DELETE WAREHOUSE
-# =======================================================
-class WarehouseDeleteAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def delete(self, request, pk):
-        warehouse = get_object_or_404(Warehouse, pk=pk, company=request.user)
-        warehouse_name = warehouse.name
+        warehouse = self.get_object(request, pk)
+
+        if not warehouse:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         warehouse.delete()
 
         return Response(
             {
                 "success": True,
-                "message": f"Warehouse '{warehouse_name}' deleted successfully.",
+                "message": "Warehouse deleted successfully.",
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =======================================================
-#                    EXPORT WAREHOUSE
-# =======================================================
-class WarehouseExportAPIView(APIView):
+# ==========================================================
+#                WAREHOUSE DOCUMENT LIST / CREATE
+# ==========================================================
+class WarehouseDocumentListCreateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
     def get(self, request):
-        warehouses = (
-            Warehouse.objects.filter(company=request.user)
-            .select_related("warehouse_type")
+        queryset = (
+            WarehouseDocument.objects.filter(warehouse__company=request.user)
+            .select_related("warehouse")
             .order_by("-created_at")
         )
 
-        workbook = Workbook()
-        worksheet = workbook.active
-        worksheet.title = "Warehouses"
+        warehouse_id = request.query_params.get("warehouse")
 
-        headers = [
-            "id",
-            "name",
-            "code",
-            "address",
-            "warehouse_type",
-            "capacity",
-            "is_active",
-            "created_at",
-            "updated_at",
-        ]
-        worksheet.append(headers)
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
 
-        for warehouse in warehouses:
-            worksheet.append(
-                [
-                    warehouse.id,
-                    warehouse.name,
-                    warehouse.code or "",
-                    warehouse.address or "",
-                    warehouse.warehouse_type.name if warehouse.warehouse_type else "",
-                    warehouse.capacity or "",
-                    warehouse.is_active,
-                    warehouse.created_at.strftime("%Y-%m-%d %H:%M:%S"),
-                    warehouse.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
-                ]
-            )
+        document_type = request.query_params.get("document_type")
 
-        for column in worksheet.columns:
-            max_length = 0
-            column_letter = column[0].column_letter
-            for cell in column:
-                if cell.value is not None:
-                    max_length = max(max_length, len(str(cell.value)))
-            worksheet.column_dimensions[column_letter].width = min(max_length + 2, 40)
+        if document_type:
+            queryset = queryset.filter(document_type=document_type)
 
-        response = HttpResponse(
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-        response["Content-Disposition"] = 'attachment; filename="warehouses.xlsx"'
-        workbook.save(response)
-        return response
-
-
-# =============================================================
-#                 CREATE WAREHOUSE DEPARTMENT
-# =============================================================
-class WarehouseDepartmentCreateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        serializer = WarehouseDepartmentSerializer(
-            data=request.data,
+        serializer = WarehouseDocumentSerializer(
+            queryset,
+            many=True,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        department = serializer.save()
 
         return Response(
             {
                 "success": True,
-                "message": "Warehouse department created successfully.",
-                "data": WarehouseDepartmentSerializer(
-                    department, context={"request": request}
-                ).data,
+                "message": "Warehouse documents retrieved successfully.",
+                "data": serializer.data,
             },
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        warehouse_id = request.data.get("warehouse")
+
+        if not warehouse_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            warehouse = Warehouse.objects.get(
+                id=warehouse_id,
+                company=request.user,
+            )
+        except Warehouse.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseDocumentSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            document = serializer.save(warehouse=warehouse)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse document uploaded successfully.",
+                    "data": WarehouseDocumentSerializer(
+                        document,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse document upload failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
 
-# =============================================================
-#                 LIST WAREHOUSE DEPARTMENTS
-# =============================================================
-class WarehouseDepartmentListAPIView(APIView):
+# ==========================================================
+#                WAREHOUSE DOCUMENT DETAIL
+# ==========================================================
+class WarehouseDocumentDetailView(APIView):
+
     permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return WarehouseDocument.objects.select_related("warehouse").get(
+                pk=pk,
+                warehouse__company=request.user,
+            )
+        except WarehouseDocument.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        document = self.get_object(request, pk)
+
+        if not document:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseDocumentSerializer(
+            document,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse document retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, pk):
+        document = self.get_object(request, pk)
+
+        if not document:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseDocumentSerializer(
+            document,
+            data=request.data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse document updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse document update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, pk):
+        document = self.get_object(request, pk)
+
+        if not document:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseDocumentSerializer(
+            document,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse document updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse document update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, pk):
+        document = self.get_object(request, pk)
+
+        if not document:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        document.delete()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse document deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#          WAREHOUSE DEPARTMENT / ZONE LIST / CREATE
+# ==========================================================
+class WarehouseDepartmentListCreateView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request):
         queryset = (
             WarehouseDepartment.objects.filter(warehouse__company=request.user)
-            .select_related("warehouse", "warehouse__company")
-            .order_by("warehouse__name", "name")
+            .select_related("warehouse")
+            .order_by("name")
         )
 
-        warehouse = request.query_params.get("warehouse")
-        if warehouse:
-            queryset = queryset.filter(warehouse_id=warehouse)
+        warehouse_id = request.query_params.get("warehouse")
 
-        is_active = request.query_params.get("is_active")
-        if is_active is not None:
-            if is_active.lower() == "true":
-                queryset = queryset.filter(is_active=True)
-            elif is_active.lower() == "false":
-                queryset = queryset.filter(is_active=False)
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
 
         search = request.query_params.get("search")
+
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search)
-                | models.Q(code__icontains=search)
-                | models.Q(description__icontains=search)
-                | models.Q(warehouse__name__icontains=search)
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
             )
 
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
         serializer = WarehouseDepartmentSerializer(
-            queryset, many=True, context={"request": request}
+            queryset,
+            many=True,
+            context={"request": request},
         )
 
         return Response(
@@ -504,24 +797,99 @@ class WarehouseDepartmentListAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def post(self, request):
+        warehouse_id = request.data.get("warehouse")
 
-# =============================================================
-#                GET SINGLE WAREHOUSE DEPARTMENT
-# =============================================================
-class WarehouseDepartmentDetailAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+        if not warehouse_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-    def get(self, request, pk):
-        department = get_object_or_404(
-            WarehouseDepartment.objects.select_related(
-                "warehouse", "warehouse__company"
-            ),
-            pk=pk,
-            warehouse__company=request.user,
-        )
+        try:
+            warehouse = Warehouse.objects.get(
+                id=warehouse_id,
+                company=request.user,
+            )
+        except Warehouse.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = WarehouseDepartmentSerializer(
-            department, context={"request": request}
+            data=request.data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            department = serializer.save(warehouse=warehouse)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse department created successfully.",
+                    "data": WarehouseDepartmentSerializer(
+                        department,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Warehouse department creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#          WAREHOUSE DEPARTMENT / ZONE DETAIL
+# ==========================================================
+class WarehouseDepartmentDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return WarehouseDepartment.objects.select_related("warehouse").get(
+                pk=pk,
+                warehouse__company=request.user,
+            )
+        except WarehouseDepartment.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        department = self.get_object(request, pk)
+
+        if not department:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse department not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = WarehouseDepartmentSerializer(
+            department,
+            context={"request": request},
         )
 
         return Response(
@@ -533,45 +901,56 @@ class WarehouseDepartmentDetailAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
-
-# =============================================================
-#                UPDATE WAREHOUSE DEPARTMENT
-# =============================================================
-class WarehouseDepartmentUpdateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def put(self, request, pk):
-        department = get_object_or_404(
-            WarehouseDepartment,
-            pk=pk,
-            warehouse__company=request.user,
-        )
+        department = self.get_object(request, pk)
+
+        if not department:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse department not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = WarehouseDepartmentSerializer(
             department,
             data=request.data,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        department = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse department updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Warehouse department updated successfully.",
-                "data": WarehouseDepartmentSerializer(
-                    department, context={"request": request}
-                ).data,
+                "success": False,
+                "message": "Warehouse department update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     def patch(self, request, pk):
-        department = get_object_or_404(
-            WarehouseDepartment,
-            pk=pk,
-            warehouse__company=request.user,
-        )
+        department = self.get_object(request, pk)
+
+        if not department:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse department not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = WarehouseDepartmentSerializer(
             department,
@@ -579,108 +958,104 @@ class WarehouseDepartmentUpdateAPIView(APIView):
             partial=True,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        department = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Warehouse department updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Warehouse department updated successfully.",
-                "data": WarehouseDepartmentSerializer(
-                    department, context={"request": request}
-                ).data,
+                "success": False,
+                "message": "Warehouse department update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
-
-
-# =============================================================
-#                DELETE WAREHOUSE DEPARTMENT
-# =============================================================
-class WarehouseDepartmentDeleteAPIView(APIView):
-    permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-        department = get_object_or_404(
-            WarehouseDepartment,
-            pk=pk,
-            warehouse__company=request.user,
-        )
-        department_name = department.name
+        department = self.get_object(request, pk)
+
+        if not department:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse department not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         department.delete()
 
         return Response(
             {
                 "success": True,
-                "message": f"Warehouse department '{department_name}' deleted successfully.",
+                "message": "Warehouse department deleted successfully.",
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =============================================================
-#                         CREATE RACK
-# =============================================================
-class RackCreateAPIView(APIView):
+# ==========================================================
+#                     RACK LIST / CREATE
+# ==========================================================
+class RackListCreateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
-    def post(self, request):
-        serializer = RackSerializer(
-            data=request.data,
-            context={"request": request},
-        )
-        serializer.is_valid(raise_exception=True)
-        rack = serializer.save(company=request.user)
-
-        return Response(
-            {
-                "success": True,
-                "message": "Rack created successfully.",
-                "data": RackSerializer(rack, context={"request": request}).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-# =============================================================
-#                          LIST RACKS
-# =============================================================
-class RackListAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request):
         queryset = (
             Rack.objects.filter(company=request.user)
-            .select_related("company", "warehouse", "department")
-            .order_by("name")
+            .select_related(
+                "company",
+                "warehouse",
+                "department",
+            )
+            .order_by("warehouse", "name")
         )
 
-        warehouse = request.query_params.get("warehouse")
-        if warehouse:
-            queryset = queryset.filter(warehouse_id=warehouse)
+        warehouse_id = request.query_params.get("warehouse")
 
-        department = request.query_params.get("department")
-        if department:
-            queryset = queryset.filter(department_id=department)
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
 
-        is_active = request.query_params.get("is_active")
-        if is_active is not None:
-            if is_active.lower() == "true":
-                queryset = queryset.filter(is_active=True)
-            elif is_active.lower() == "false":
-                queryset = queryset.filter(is_active=False)
+        department_id = request.query_params.get("department")
+
+        if department_id:
+            queryset = queryset.filter(department_id=department_id)
 
         search = request.query_params.get("search")
+
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search)
-                | models.Q(code__icontains=search)
-                | models.Q(description__icontains=search)
-                | models.Q(warehouse__name__icontains=search)
-                | models.Q(department__name__icontains=search)
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
             )
 
-        serializer = RackSerializer(queryset, many=True, context={"request": request})
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        serializer = RackSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -691,60 +1066,171 @@ class RackListAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def post(self, request):
+        warehouse_id = request.data.get("warehouse")
 
-# =============================================================
-#                        RETRIEVE RACK
-# =============================================================
-class RackRetrieveAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+        if not warehouse_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-    def get(self, request, pk):
-        rack = get_object_or_404(
-            Rack.objects.select_related("company", "warehouse", "department"),
-            pk=pk,
-            company=request.user,
+        try:
+            warehouse = Warehouse.objects.get(
+                id=warehouse_id,
+                company=request.user,
+            )
+        except Warehouse.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        data = request.data.copy()
+
+        data["company"] = request.user.id
+
+        serializer = RackSerializer(
+            data=data,
+            context={"request": request},
         )
 
-        serializer = RackSerializer(rack, context={"request": request})
+        if serializer.is_valid():
+            rack = serializer.save(
+                company=request.user,
+                warehouse=warehouse,
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Rack created successfully.",
+                    "data": RackSerializer(
+                        rack,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Rack creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#                     RACK DETAIL
+# ==========================================================
+class RackDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return Rack.objects.select_related(
+                "company",
+                "warehouse",
+                "department",
+            ).get(
+                pk=pk,
+                company=request.user,
+            )
+        except Rack.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        rack = self.get_object(request, pk)
+
+        if not rack:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = RackSerializer(
+            rack,
+            context={"request": request},
+        )
 
         return Response(
             {
                 "success": True,
-                "message": "Rack details retrieved successfully.",
+                "message": "Rack retrieved successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
-
-# =============================================================
-#                         UPDATE RACK
-# =============================================================
-class RackUpdateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def put(self, request, pk):
-        rack = get_object_or_404(Rack, pk=pk, company=request.user)
+        rack = self.get_object(request, pk)
+
+        if not rack:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = RackSerializer(
             rack,
             data=request.data,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        rack = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Rack updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Rack updated successfully.",
-                "data": RackSerializer(rack, context={"request": request}).data,
+                "success": False,
+                "message": "Rack update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     def patch(self, request, pk):
-        rack = get_object_or_404(Rack, pk=pk, company=request.user)
+        rack = self.get_object(request, pk)
+
+        if not rack:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = RackSerializer(
             rack,
@@ -752,102 +1238,99 @@ class RackUpdateAPIView(APIView):
             partial=True,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        rack = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Rack updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Rack updated successfully.",
-                "data": RackSerializer(rack, context={"request": request}).data,
+                "success": False,
+                "message": "Rack update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
-
-# =============================================================
-#                         DELETE RACK
-# =============================================================
-class RackDeleteAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def delete(self, request, pk):
-        rack = get_object_or_404(Rack, pk=pk, company=request.user)
-        rack_name = rack.name
+        rack = self.get_object(request, pk)
+
+        if not rack:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         rack.delete()
 
         return Response(
             {
                 "success": True,
-                "message": f"Rack '{rack_name}' deleted successfully.",
+                "message": "Rack deleted successfully.",
             },
             status=status.HTTP_200_OK,
         )
 
 
-# =============================================================
-#                         CREATE SHELF
-# =============================================================
-class ShelfCreateAPIView(APIView):
+# ==========================================================
+#                     SHELF LIST / CREATE
+# ==========================================================
+class ShelfListCreateView(APIView):
+
     permission_classes = [IsAuthenticated]
 
-    def post(self, request):
-        serializer = ShelfSerializer(
-            data=request.data,
-            context={"request": request},
-        )
-        serializer.is_valid(raise_exception=True)
-        shelf = serializer.save(company=request.user)
-
-        return Response(
-            {
-                "success": True,
-                "message": "Shelf created successfully.",
-                "data": ShelfSerializer(shelf, context={"request": request}).data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-# =============================================================
-#                          LIST SHELVES
-# =============================================================
-class ShelfListAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request):
         queryset = (
             Shelf.objects.filter(company=request.user)
-            .select_related("company", "rack", "rack__warehouse")
-            .order_by("name")
+            .select_related(
+                "company",
+                "rack",
+                "rack__warehouse",
+            )
+            .order_by("rack", "name")
         )
 
-        rack = request.query_params.get("rack")
-        if rack:
-            queryset = queryset.filter(rack_id=rack)
+        rack_id = request.query_params.get("rack")
 
-        warehouse = request.query_params.get("warehouse")
-        if warehouse:
-            queryset = queryset.filter(rack__warehouse_id=warehouse)
-
-        is_active = request.query_params.get("is_active")
-        if is_active is not None:
-            if is_active.lower() == "true":
-                queryset = queryset.filter(is_active=True)
-            elif is_active.lower() == "false":
-                queryset = queryset.filter(is_active=False)
+        if rack_id:
+            queryset = queryset.filter(rack_id=rack_id)
 
         search = request.query_params.get("search")
+
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search)
-                | models.Q(code__icontains=search)
-                | models.Q(description__icontains=search)
-                | models.Q(rack__name__icontains=search)
-                | models.Q(rack__code__icontains=search)
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
             )
 
-        serializer = ShelfSerializer(queryset, many=True, context={"request": request})
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        serializer = ShelfSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -858,60 +1341,171 @@ class ShelfListAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def post(self, request):
+        rack_id = request.data.get("rack")
 
-# =============================================================
-#                        RETRIEVE SHELF
-# =============================================================
-class ShelfRetrieveAPIView(APIView):
-    permission_classes = [IsAuthenticated]
+        if not rack_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-    def get(self, request, pk):
-        shelf = get_object_or_404(
-            Shelf.objects.select_related("company", "rack", "rack__warehouse"),
-            pk=pk,
-            company=request.user,
+        try:
+            rack = Rack.objects.get(
+                id=rack_id,
+                company=request.user,
+            )
+        except Rack.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        data = request.data.copy()
+
+        data["company"] = request.user.id
+
+        serializer = ShelfSerializer(
+            data=data,
+            context={"request": request},
         )
 
-        serializer = ShelfSerializer(shelf, context={"request": request})
+        if serializer.is_valid():
+            shelf = serializer.save(
+                company=request.user,
+                rack=rack,
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Shelf created successfully.",
+                    "data": ShelfSerializer(
+                        shelf,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Shelf creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#                     SHELF DETAIL
+# ==========================================================
+class ShelfDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return Shelf.objects.select_related(
+                "company",
+                "rack",
+                "rack__warehouse",
+            ).get(
+                pk=pk,
+                company=request.user,
+            )
+        except Shelf.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        shelf = self.get_object(request, pk)
+
+        if not shelf:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = ShelfSerializer(
+            shelf,
+            context={"request": request},
+        )
 
         return Response(
             {
                 "success": True,
-                "message": "Shelf details retrieved successfully.",
+                "message": "Shelf retrieved successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
-
-# =============================================================
-#                         UPDATE SHELF
-# =============================================================
-class ShelfUpdateAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def put(self, request, pk):
-        shelf = get_object_or_404(Shelf, pk=pk, company=request.user)
+        shelf = self.get_object(request, pk)
+
+        if not shelf:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = ShelfSerializer(
             shelf,
             data=request.data,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        shelf = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Shelf updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Shelf updated successfully.",
-                "data": ShelfSerializer(shelf, context={"request": request}).data,
+                "success": False,
+                "message": "Shelf update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     def patch(self, request, pk):
-        shelf = get_object_or_404(Shelf, pk=pk, company=request.user)
+        shelf = self.get_object(request, pk)
+
+        if not shelf:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
         serializer = ShelfSerializer(
             shelf,
@@ -919,34 +1513,323 @@ class ShelfUpdateAPIView(APIView):
             partial=True,
             context={"request": request},
         )
-        serializer.is_valid(raise_exception=True)
-        shelf = serializer.save()
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Shelf updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
 
         return Response(
             {
-                "success": True,
-                "message": "Shelf updated successfully.",
-                "data": ShelfSerializer(shelf, context={"request": request}).data,
+                "success": False,
+                "message": "Shelf update failed.",
+                "errors": serializer.errors,
             },
-            status=status.HTTP_200_OK,
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
-
-# =============================================================
-#                         DELETE SHELF
-# =============================================================
-class ShelfDeleteAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
     def delete(self, request, pk):
-        shelf = get_object_or_404(Shelf, pk=pk, company=request.user)
-        shelf_name = shelf.name
+        shelf = self.get_object(request, pk)
+
+        if not shelf:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         shelf.delete()
 
         return Response(
             {
                 "success": True,
-                "message": f"Shelf '{shelf_name}' deleted successfully.",
+                "message": "Shelf deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                      BIN LIST / CREATE
+# ==========================================================
+class BinListCreateView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get(self, request):
+        queryset = (
+            Bin.objects.filter(company=request.user)
+            .select_related(
+                "company",
+                "shelf",
+                "shelf__rack",
+                "shelf__rack__warehouse",
+            )
+            .order_by("shelf", "name")
+        )
+
+        shelf_id = request.query_params.get("shelf")
+
+        if shelf_id:
+            queryset = queryset.filter(shelf_id=shelf_id)
+
+        search = request.query_params.get("search")
+
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        is_active = request.query_params.get("is_active")
+
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        serializer = BinSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Bins retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        shelf_id = request.data.get("shelf")
+
+        if not shelf_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            shelf = Shelf.objects.get(
+                id=shelf_id,
+                company=request.user,
+            )
+        except Shelf.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        data = request.data.copy()
+
+        data["company"] = request.user.id
+
+        serializer = BinSerializer(
+            data=data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            bin_object = serializer.save(
+                company=request.user,
+                shelf=shelf,
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Bin created successfully.",
+                    "data": BinSerializer(
+                        bin_object,
+                        context={"request": request},
+                    ).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Bin creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ==========================================================
+#                       BIN DETAIL
+# ==========================================================
+class BinDetailView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
+
+    def get_object(self, request, pk):
+        try:
+            return Bin.objects.select_related(
+                "company",
+                "shelf",
+                "shelf__rack",
+                "shelf__rack__warehouse",
+            ).get(
+                pk=pk,
+                company=request.user,
+            )
+        except Bin.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        bin_object = self.get_object(request, pk)
+
+        if not bin_object:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Bin not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = BinSerializer(
+            bin_object,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Bin retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request, pk):
+        bin_object = self.get_object(request, pk)
+
+        if not bin_object:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Bin not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = BinSerializer(
+            bin_object,
+            data=request.data,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Bin updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Bin update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, pk):
+        bin_object = self.get_object(request, pk)
+
+        if not bin_object:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Bin not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = BinSerializer(
+            bin_object,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+
+        if serializer.is_valid():
+            serializer.save(company=request.user)
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Bin updated successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Bin update failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, pk):
+        bin_object = self.get_object(request, pk)
+
+        if not bin_object:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Bin not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        bin_object.delete()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Bin deleted successfully.",
             },
             status=status.HTTP_200_OK,
         )

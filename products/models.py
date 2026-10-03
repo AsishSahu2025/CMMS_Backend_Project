@@ -90,8 +90,6 @@ class Product(models.Model):
     dimensions = models.TextField(blank=True)
 
     sku = models.CharField(max_length=100, blank=True)
-    price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    cost_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     qr_code = models.CharField(max_length=255, blank=True)
     expire_date = models.DateField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
@@ -142,15 +140,6 @@ class Product(models.Model):
                 "target_date": "Target date cannot be earlier than start date."
             })
 
-        if self.price < 0:
-            raise ValidationError({
-                "price": "Price cannot be negative."
-            })
-
-        if self.cost_price < 0:
-            raise ValidationError({
-                "cost_price": "Cost price cannot be negative."
-            })
 
     def save(self, *args, **kwargs):
         if self.name:

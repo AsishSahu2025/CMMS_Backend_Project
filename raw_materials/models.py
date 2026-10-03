@@ -179,6 +179,8 @@ class RawMaterialWarehouseStock(models.Model):
     reserved_quantity = models.PositiveIntegerField(default=0)
     reorder_level = models.PositiveIntegerField(default=0)
     maximum_stock_level = models.PositiveIntegerField(default=0)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_cost = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -258,6 +260,7 @@ class RawMaterialWarehouseStock(models.Model):
             })
 
     def save(self, *args, **kwargs):
+        self.total_cost = self.quantity * self.unit_cost
         self.full_clean()
         super().save(*args, **kwargs)
 

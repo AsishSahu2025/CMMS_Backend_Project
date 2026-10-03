@@ -1,6 +1,7 @@
 import csv
 
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
@@ -38,18 +39,21 @@ from .serializers import (
 #                     PRODUCT
 # =====================================================
 
-
-class ProductListCreateView(APIView):
+class ProductCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        company = request.user
-
         products = (
-            Product.objects.filter(company=company)
-            .select_related(
-                "company",
-                "product_category",
+            Product.objects.filter(
+                company=request.user,
+                is_active=True,
+            )
+            .select_related("product_category")
+            .prefetch_related(
+                "warehouse_stocks__warehouse",
+                "warehouse_stocks__department",
+                "warehouse_stocks__rack",
+                "warehouse_stocks__shelf",
             )
             .order_by("-created_at")
         )
@@ -57,16 +61,7 @@ class ProductListCreateView(APIView):
         is_active = request.query_params.get("is_active")
         status_value = request.query_params.get("status")
         product_status = request.query_params.get("product_status")
-        category = request.query_params.get("category")
-        lifecycle_stage = request.query_params.get("lifecycle_stage")
-        current_trl = request.query_params.get("current_trl")
-        target_trl = request.query_params.get("target_trl")
         search = request.query_params.get("search")
-
-        warehouse = request.query_params.get("warehouse")
-        department = request.query_params.get("department")
-        rack = request.query_params.get("rack")
-        shelf = request.query_params.get("shelf")
 
         if is_active is not None:
             products = products.filter(is_active=is_active.lower() == "true")
@@ -77,58 +72,25 @@ class ProductListCreateView(APIView):
         if product_status:
             products = products.filter(product_status=product_status)
 
-        if category:
-            products = products.filter(product_category_id=category)
-
-        if lifecycle_stage:
-            products = products.filter(lifecycle_stage=lifecycle_stage)
-
-        if current_trl:
-            products = products.filter(current_trl=current_trl)
-
-        if target_trl:
-            products = products.filter(target_trl=target_trl)
-
         if search:
-            products = (
-                products.filter(name__icontains=search)
-                | products.filter(product_code__icontains=search)
-                | products.filter(sku__icontains=search)
-                | products.filter(model_number__icontains=search)
-                | products.filter(part_number__icontains=search)
+            products = products.filter(
+                Q(name__icontains=search)
+                | Q(product_code__icontains=search)
+                | Q(sku__icontains=search)
             )
-
-        if warehouse or department or rack or shelf:
-            stock_filter = ProductWarehouseStock.objects.filter(
-                product__company=company
-            )
-
-            if warehouse:
-                stock_filter = stock_filter.filter(warehouse_id=warehouse)
-
-            if department:
-                stock_filter = stock_filter.filter(department_id=department)
-
-            if rack:
-                stock_filter = stock_filter.filter(rack_id=rack)
-
-            if shelf:
-                stock_filter = stock_filter.filter(shelf_id=shelf)
-
-            product_ids = stock_filter.values_list("product_id", flat=True)
-
-            products = products.filter(id__in=product_ids)
 
         products = products.distinct()
 
         serializer = ProductListSerializer(
-            products, many=True, context={"request": request}
+            products,
+            many=True,
+            context={"request": request},
         )
 
         return Response(
             {
                 "success": True,
-                "message": "Products fetched successfully.",
+                "message": "Products retrieved successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -136,14 +98,16 @@ class ProductListCreateView(APIView):
 
     def post(self, request):
         serializer = ProductCreateSerializer(
-            data=request.data, context={"request": request}
+            data=request.data,
+            context={"request": request},
         )
 
         if serializer.is_valid():
-            product = serializer.save(company=request.user)
+            product = serializer.save()
 
             response_serializer = ProductDetailSerializer(
-                product, context={"request": request}
+                product,
+                context={"request": request},
             )
 
             return Response(
@@ -168,18 +132,18 @@ class ProductListCreateView(APIView):
 class ProductDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_object(self, request, product_code):
+    def get_object(self, request, pk):
         return get_object_or_404(
             Product.objects.select_related(
                 "company",
                 "product_category",
             ),
             company=request.user,
-            product_code=product_code,
+            id=pk,
         )
 
-    def get(self, request, product_code):
-        product = self.get_object(request, product_code)
+    def get(self, request, pk):
+        product = self.get_object(request, pk)
 
         serializer = ProductDetailSerializer(product, context={"request": request})
 
@@ -192,8 +156,8 @@ class ProductDetailView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    def put(self, request, product_code):
-        product = self.get_object(request, product_code)
+    def put(self, request, pk):
+        product = self.get_object(request, pk)
 
         serializer = ProductUpdateSerializer(
             product, data=request.data, context={"request": request}
@@ -224,8 +188,8 @@ class ProductDetailView(APIView):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    def patch(self, request, product_code):
-        product = self.get_object(request, product_code)
+    def patch(self, request, pk):
+        product = self.get_object(request, pk)
 
         serializer = ProductUpdateSerializer(
             product, data=request.data, partial=True, context={"request": request}
@@ -256,8 +220,10 @@ class ProductDetailView(APIView):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    def delete(self, request, product_code):
-        product = self.get_object(request, product_code)
+    def delete(self, request, pk):
+        product = self.get_object(request, pk)
+
+        ProductWarehouseStock.objects.filter(product=product).delete()
 
         product.is_active = False
         product.save(update_fields=["is_active", "updated_at"])
@@ -267,7 +233,7 @@ class ProductDetailView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Product deleted successfully.",
+                "message": "Product and warehouse stock deleted successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -286,6 +252,12 @@ class ProductExportView(APIView):
         products = (
             Product.objects.filter(company=request.user)
             .select_related("product_category")
+            .prefetch_related(
+                "warehouse_stocks__warehouse",
+                "warehouse_stocks__department",
+                "warehouse_stocks__rack",
+                "warehouse_stocks__shelf",
+            )
             .order_by("-created_at")
         )
 
@@ -304,10 +276,10 @@ class ProductExportView(APIView):
             products = products.filter(product_status=product_status)
 
         if search:
-            products = (
-                products.filter(name__icontains=search)
-                | products.filter(product_code__icontains=search)
-                | products.filter(sku__icontains=search)
+            products = products.filter(
+                Q(name__icontains=search)
+                | Q(product_code__icontains=search)
+                | Q(sku__icontains=search)
             )
 
         products = products.distinct()
@@ -351,10 +323,12 @@ class ProductExportView(APIView):
                 "Enclosure Type",
                 "Dimensions",
                 "SKU",
-                "Price",
-                "Cost Price",
                 "QR Code",
                 "Expire Date",
+                "Warehouse",
+                "Department",
+                "Rack",
+                "Shelf",
                 "Stock Quantity",
                 "Reserved Quantity",
                 "Available Quantity",
@@ -365,55 +339,113 @@ class ProductExportView(APIView):
         )
 
         for product in products:
-            writer.writerow(
-                [
-                    product.id,
-                    product.product_code,
-                    product.name,
-                    (
-                        product.product_category.category_name
-                        if product.product_category
-                        else ""
-                    ),
-                    product.description,
-                    product.product_serial_num,
-                    product.product_version,
-                    product.bom_version,
-                    product.lifecycle_stage,
-                    product.current_trl,
-                    product.target_trl,
-                    product.project_name,
-                    product.lead_engineer,
-                    product.design_owner,
-                    product.start_date,
-                    product.target_date,
-                    product.status,
-                    product.product_status,
-                    product.model_number,
-                    product.part_number,
-                    product.firmware_version,
-                    product.hardware_version,
-                    product.processor,
-                    product.memory,
-                    product.storage,
-                    product.power_supply,
-                    product.connectivity,
-                    product.interfaces,
-                    product.enclosure_type,
-                    product.dimensions,
-                    product.sku,
-                    product.price,
-                    product.cost_price,
-                    product.qr_code,
-                    product.expire_date,
-                    product.stock_quantity,
-                    product.reserved_quantity,
-                    product.available_quantity,
-                    product.is_active,
-                    product.created_at,
-                    product.updated_at,
-                ]
-            )
+            warehouse_stocks = product.warehouse_stocks.all()
+
+            if warehouse_stocks:
+                for stock in warehouse_stocks:
+                    writer.writerow(
+                        [
+                            product.id,
+                            product.product_code,
+                            product.name,
+                            (
+                                product.product_category.category_name
+                                if product.product_category
+                                else ""
+                            ),
+                            product.description,
+                            product.product_serial_num,
+                            product.product_version,
+                            product.bom_version,
+                            product.lifecycle_stage,
+                            product.current_trl,
+                            product.target_trl,
+                            product.project_name,
+                            product.lead_engineer,
+                            product.design_owner,
+                            product.start_date,
+                            product.target_date,
+                            product.status,
+                            product.product_status,
+                            product.model_number,
+                            product.part_number,
+                            product.firmware_version,
+                            product.hardware_version,
+                            product.processor,
+                            product.memory,
+                            product.storage,
+                            product.power_supply,
+                            product.connectivity,
+                            product.interfaces,
+                            product.enclosure_type,
+                            product.dimensions,
+                            product.sku,
+                            product.qr_code,
+                            product.expire_date,
+                            stock.warehouse.name if stock.warehouse else "",
+                            stock.department.name if stock.department else "",
+                            stock.rack.name if stock.rack else "",
+                            stock.shelf.name if stock.shelf else "",
+                            stock.quantity,
+                            stock.reserved_quantity,
+                            stock.available_quantity,
+                            product.is_active,
+                            product.created_at,
+                            product.updated_at,
+                        ]
+                    )
+            else:
+                writer.writerow(
+                    [
+                        product.id,
+                        product.product_code,
+                        product.name,
+                        (
+                            product.product_category.category_name
+                            if product.product_category
+                            else ""
+                        ),
+                        product.description,
+                        product.product_serial_num,
+                        product.product_version,
+                        product.bom_version,
+                        product.lifecycle_stage,
+                        product.current_trl,
+                        product.target_trl,
+                        product.project_name,
+                        product.lead_engineer,
+                        product.design_owner,
+                        product.start_date,
+                        product.target_date,
+                        product.status,
+                        product.product_status,
+                        product.model_number,
+                        product.part_number,
+                        product.firmware_version,
+                        product.hardware_version,
+                        product.processor,
+                        product.memory,
+                        product.storage,
+                        product.power_supply,
+                        product.connectivity,
+                        product.interfaces,
+                        product.enclosure_type,
+                        product.dimensions,
+                        product.sku,
+                        product.qr_code,
+                        product.expire_date,
+                        "",
+                        "",
+                        "",
+                        "",
+                        0,
+                        0,
+                        0,
+                        product.is_active,
+                        product.created_at,
+                        product.updated_at,
+                    ]
+                )
 
         return response
 

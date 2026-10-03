@@ -1,4 +1,6 @@
+from django.db import transaction
 from django.db.models import Q
+
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -12,6 +14,8 @@ from .models import (
 
 from .serializers import (
     RawMaterialSerializer,
+    RawMaterialStockInSerializer,
+    RawMaterialStockOutSerializer,
     RawMaterialWarehouseStockSerializer,
     RawMaterialStockMovementSerializer,
 )
@@ -21,7 +25,10 @@ class RawMaterialListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = RawMaterial.objects.filter(company=request.user)
+        queryset = RawMaterial.objects.filter(company=request.user).prefetch_related(
+            "warehouse_stocks",
+            "stock_movements",
+        )
 
         search = request.query_params.get("search")
         material_type = request.query_params.get("material_type")
@@ -59,28 +66,114 @@ class RawMaterialListCreateView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def post(self, request):
         serializer = RawMaterialSerializer(data=request.data)
 
-        if serializer.is_valid():
-            serializer.save(company=request.user)
-
+        if not serializer.is_valid():
             return Response(
                 {
-                    "success": True,
-                    "message": "Raw material created successfully.",
-                    "data": serializer.data,
+                    "success": False,
+                    "message": "Raw material creation failed.",
+                    "errors": serializer.errors,
                 },
-                status=status.HTTP_201_CREATED,
+                status=status.HTTP_400_BAD_REQUEST,
             )
+
+        data = serializer.validated_data.copy()
+
+        warehouse = data.pop("warehouse", None)
+        department = data.pop("department", None)
+        rack = data.pop("rack", None)
+        shelf = data.pop("shelf", None)
+
+        quantity = data.pop("quantity", 0)
+        reserved_quantity = data.pop("reserved_quantity", 0)
+        unit_cost = data.pop("unit_cost", 0)
+        reorder_level = data.pop("reorder_level", 0)
+        maximum_stock_level = data.pop("maximum_stock_level", 0)
+        remarks = data.pop("remarks", None)
+
+        if warehouse and warehouse.company != request.user:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse does not belong to the authenticated company.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if department and department.warehouse_id != warehouse.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Department must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if rack and rack.warehouse_id != warehouse.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if shelf and shelf.rack_id != rack.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf must belong to the selected rack.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_material = RawMaterial.objects.create(
+            company=request.user,
+            warehouse=warehouse,
+            department=department,
+            rack=rack,
+            shelf=shelf,
+            **data
+        )
+
+        if warehouse:
+            RawMaterialWarehouseStock.objects.create(
+                raw_material=raw_material,
+                warehouse=warehouse,
+                department=department,
+                rack=rack,
+                shelf=shelf,
+                quantity=quantity,
+                reserved_quantity=reserved_quantity,
+                unit_cost=unit_cost,
+                reorder_level=reorder_level,
+                maximum_stock_level=maximum_stock_level,
+            )
+
+            if quantity > 0:
+                RawMaterialStockMovement.objects.create(
+                    company=request.user,
+                    raw_material=raw_material,
+                    movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+                    to_warehouse=warehouse,
+                    quantity=quantity,
+                    remarks=remarks,
+                )
+
+        raw_material.refresh_from_db()
+
+        response_serializer = RawMaterialSerializer(raw_material)
 
         return Response(
             {
-                "success": False,
-                "message": "Raw material creation failed.",
-                "errors": serializer.errors,
+                "success": True,
+                "message": "Raw material created successfully.",
+                "data": response_serializer.data,
             },
-            status=status.HTTP_400_BAD_REQUEST,
+            status=status.HTTP_201_CREATED,
         )
 
 
@@ -88,7 +181,17 @@ class RawMaterialDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self, request, pk):
-        return RawMaterial.objects.filter(id=pk, company=request.user).first()
+        return (
+            RawMaterial.objects.filter(
+                id=pk,
+                company=request.user,
+            )
+            .prefetch_related(
+                "warehouse_stocks",
+                "stock_movements",
+            )
+            .first()
+        )
 
     def get(self, request, pk):
         raw_material = self.get_object(request, pk)
@@ -102,7 +205,10 @@ class RawMaterialDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        serializer = RawMaterialSerializer(raw_material)
+        serializer = RawMaterialSerializer(
+            raw_material,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -113,6 +219,7 @@ class RawMaterialDetailView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def put(self, request, pk):
         raw_material = self.get_object(request, pk)
 
@@ -125,29 +232,182 @@ class RawMaterialDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        serializer = RawMaterialSerializer(raw_material, data=request.data)
+        stock_fields = [
+            "quantity",
+            "reserved_quantity",
+            "unit_cost",
+            "reorder_level",
+            "maximum_stock_level",
+        ]
 
-        if serializer.is_valid():
-            serializer.save(company=request.user)
+        movement_fields = [
+            "movement_type",
+            "movement_quantity",
+            "remarks",
+        ]
 
+        data = {
+            key: request.data.get(key)
+            for key in request.data
+            if key not in stock_fields + movement_fields
+        }
+
+        quantity = request.data.get("quantity")
+        reserved_quantity = request.data.get("reserved_quantity")
+        reorder_level = request.data.get("reorder_level")
+        maximum_stock_level = request.data.get("maximum_stock_level")
+        unit_cost = request.data.get("unit_cost")
+
+        movement_type = request.data.get("movement_type")
+        movement_quantity = request.data.get("movement_quantity")
+        remarks = request.data.get("remarks")
+
+        serializer = RawMaterialSerializer(
+            raw_material,
+            data=data,
+            context={"request": request},
+        )
+
+        if not serializer.is_valid():
             return Response(
                 {
-                    "success": True,
-                    "message": "Raw material updated successfully.",
-                    "data": serializer.data,
+                    "success": False,
+                    "message": "Raw material update failed.",
+                    "errors": serializer.errors,
                 },
-                status=status.HTTP_200_OK,
+                status=status.HTTP_400_BAD_REQUEST,
             )
+
+        warehouse = serializer.validated_data.get(
+            "warehouse",
+            raw_material.warehouse,
+        )
+
+        department = serializer.validated_data.get(
+            "department",
+            raw_material.department,
+        )
+
+        rack = serializer.validated_data.get(
+            "rack",
+            raw_material.rack,
+        )
+
+        shelf = serializer.validated_data.get(
+            "shelf",
+            raw_material.shelf,
+        )
+
+        if warehouse and warehouse.company != request.user:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse does not belong to your company.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if department and (not warehouse or department.warehouse_id != warehouse.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Department must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if rack and (not warehouse or rack.warehouse_id != warehouse.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if shelf and (not rack or shelf.rack_id != rack.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf must belong to the selected rack.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_material = serializer.save(
+            company=request.user,
+        )
+
+        stock = RawMaterialWarehouseStock.objects.filter(
+            raw_material=raw_material,
+            warehouse=warehouse,
+        ).first()
+
+        if warehouse:
+            if stock:
+                stock.department = department
+                stock.rack = rack
+                stock.shelf = shelf
+
+                if quantity is not None:
+                    stock.quantity = int(quantity)
+
+                if reserved_quantity is not None:
+                    stock.reserved_quantity = int(reserved_quantity)
+
+                if unit_cost is not None:
+                    stock.unit_cost = unit_cost
+
+                if reorder_level is not None:
+                    stock.reorder_level = int(reorder_level)
+
+                if maximum_stock_level is not None:
+                    stock.maximum_stock_level = int(maximum_stock_level)
+
+                stock.save()
+
+            else:
+                stock = RawMaterialWarehouseStock.objects.create(
+                    raw_material=raw_material,
+                    warehouse=warehouse,
+                    department=department,
+                    rack=rack,
+                    shelf=shelf,
+                    quantity=int(quantity or 0),
+                    reserved_quantity=int(reserved_quantity or 0),
+                    unit_cost=unit_cost or 0,
+                    reorder_level=int(reorder_level or 0),
+                    maximum_stock_level=int(maximum_stock_level or 0),
+                )
+
+        if movement_type and movement_quantity:
+            RawMaterialStockMovement.objects.create(
+                company=request.user,
+                raw_material=raw_material,
+                movement_type=movement_type,
+                to_warehouse=(warehouse if movement_type == "STOCK_IN" else None),
+                from_warehouse=(warehouse if movement_type == "STOCK_OUT" else None),
+                quantity=int(movement_quantity),
+                remarks=remarks,
+            )
+
+        raw_material.refresh_from_db()
+
+        response_serializer = RawMaterialSerializer(
+            raw_material,
+            context={"request": request},
+        )
 
         return Response(
             {
-                "success": False,
-                "message": "Raw material update failed.",
-                "errors": serializer.errors,
+                "success": True,
+                "message": "Raw material updated successfully.",
+                "data": response_serializer.data,
             },
-            status=status.HTTP_400_BAD_REQUEST,
+            status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def patch(self, request, pk):
         raw_material = self.get_object(request, pk)
 
@@ -160,31 +420,183 @@ class RawMaterialDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        stock_fields = [
+            "quantity",
+            "reserved_quantity",
+            "unit_cost",
+            "reorder_level",
+            "maximum_stock_level",
+        ]
+
+        movement_fields = [
+            "movement_type",
+            "movement_quantity",
+            "remarks",
+        ]
+
+        data = {
+            key: request.data.get(key)
+            for key in request.data
+            if key not in stock_fields + movement_fields
+        }
+
+        quantity = request.data.get("quantity")
+        reserved_quantity = request.data.get("reserved_quantity")
+        reorder_level = request.data.get("reorder_level")
+        maximum_stock_level = request.data.get("maximum_stock_level")
+        unit_cost = request.data.get("unit_cost")
+
+        movement_type = request.data.get("movement_type")
+        movement_quantity = request.data.get("movement_quantity")
+        remarks = request.data.get("remarks")
+
         serializer = RawMaterialSerializer(
-            raw_material, data=request.data, partial=True
+            raw_material,
+            data=data,
+            partial=True,
+            context={"request": request},
         )
 
-        if serializer.is_valid():
-            serializer.save(company=request.user)
-
+        if not serializer.is_valid():
             return Response(
                 {
-                    "success": True,
-                    "message": "Raw material updated successfully.",
-                    "data": serializer.data,
+                    "success": False,
+                    "message": "Raw material update failed.",
+                    "errors": serializer.errors,
                 },
-                status=status.HTTP_200_OK,
+                status=status.HTTP_400_BAD_REQUEST,
             )
+
+        warehouse = serializer.validated_data.get(
+            "warehouse",
+            raw_material.warehouse,
+        )
+
+        department = serializer.validated_data.get(
+            "department",
+            raw_material.department,
+        )
+
+        rack = serializer.validated_data.get(
+            "rack",
+            raw_material.rack,
+        )
+
+        shelf = serializer.validated_data.get(
+            "shelf",
+            raw_material.shelf,
+        )
+
+        if warehouse and warehouse.company != request.user:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse does not belong to your company.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if department and (not warehouse or department.warehouse_id != warehouse.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Department must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if rack and (not warehouse or rack.warehouse_id != warehouse.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack must belong to the selected warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if shelf and (not rack or shelf.rack_id != rack.id):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf must belong to the selected rack.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_material = serializer.save(
+            company=request.user,
+        )
+
+        stock = RawMaterialWarehouseStock.objects.filter(
+            raw_material=raw_material,
+            warehouse=warehouse,
+        ).first()
+
+        if warehouse:
+            if stock:
+                stock.department = department
+                stock.rack = rack
+                stock.shelf = shelf
+
+                if quantity is not None:
+                    stock.quantity = int(quantity)
+
+                if reserved_quantity is not None:
+                    stock.reserved_quantity = int(reserved_quantity)
+
+                if unit_cost is not None:
+                    stock.unit_cost = unit_cost
+
+                if reorder_level is not None:
+                    stock.reorder_level = int(reorder_level)
+
+                if maximum_stock_level is not None:
+                    stock.maximum_stock_level = int(maximum_stock_level)
+
+                stock.save()
+
+            else:
+                stock = RawMaterialWarehouseStock.objects.create(
+                    raw_material=raw_material,
+                    warehouse=warehouse,
+                    department=department,
+                    rack=rack,
+                    shelf=shelf,
+                    quantity=int(quantity or 0),
+                    reserved_quantity=int(reserved_quantity or 0),
+                    unit_cost=unit_cost or 0,
+                    reorder_level=int(reorder_level or 0),
+                    maximum_stock_level=int(maximum_stock_level or 0),
+                )
+
+        if movement_type and movement_quantity:
+            RawMaterialStockMovement.objects.create(
+                company=request.user,
+                raw_material=raw_material,
+                movement_type=movement_type,
+                to_warehouse=(warehouse if movement_type == "STOCK_IN" else None),
+                from_warehouse=(warehouse if movement_type == "STOCK_OUT" else None),
+                quantity=int(movement_quantity),
+                remarks=remarks,
+            )
+
+        raw_material.refresh_from_db()
+
+        response_serializer = RawMaterialSerializer(
+            raw_material,
+            context={"request": request},
+        )
 
         return Response(
             {
-                "success": False,
-                "message": "Raw material update failed.",
-                "errors": serializer.errors,
+                "success": True,
+                "message": "Raw material updated successfully.",
+                "data": response_serializer.data,
             },
-            status=status.HTTP_400_BAD_REQUEST,
+            status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def delete(self, request, pk):
         raw_material = self.get_object(request, pk)
 
@@ -214,9 +626,16 @@ class RawMaterialWarehouseStockListCreateView(APIView):
     def get(self, request):
         queryset = RawMaterialWarehouseStock.objects.filter(
             raw_material__company=request.user
+        ).select_related(
+            "raw_material",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
         )
 
         raw_material = request.query_params.get("raw_material")
+
         warehouse = request.query_params.get("warehouse")
 
         if raw_material:
@@ -402,9 +821,16 @@ class RawMaterialStockMovementListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = RawMaterialStockMovement.objects.filter(company=request.user)
+        queryset = RawMaterialStockMovement.objects.filter(
+            company=request.user
+        ).select_related(
+            "raw_material",
+            "from_warehouse",
+            "to_warehouse",
+        )
 
         raw_material = request.query_params.get("raw_material")
+
         movement_type = request.query_params.get("movement_type")
 
         if raw_material:
@@ -511,4 +937,170 @@ class RawMaterialStockMovementDetailView(APIView):
                 "message": "Raw material stock movement deleted successfully.",
             },
             status=status.HTTP_200_OK,
+        )
+
+
+class RawMaterialStockInListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = RawMaterialStockMovement.objects.filter(
+            company=request.user,
+            movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+        ).select_related(
+            "raw_material",
+            "to_warehouse",
+        )
+
+        search = request.query_params.get("search")
+
+        if search:
+            queryset = queryset.filter(
+                Q(raw_material__name__icontains=search)
+                | Q(raw_material__code__icontains=search)
+            )
+
+        serializer = RawMaterialStockInSerializer(
+            queryset,
+            many=True
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Raw material stock in movements retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = RawMaterialStockInSerializer(data=request.data)
+
+        if serializer.is_valid():
+            raw_material = serializer.validated_data["raw_material"]
+            to_warehouse = serializer.validated_data["to_warehouse"]
+
+            if raw_material.company != request.user:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "You cannot create stock in for another company's raw material.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if to_warehouse.company != request.user:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "You cannot stock in to another company's warehouse.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            serializer.save(
+                company=request.user,
+                movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Raw material stock in created successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Raw material stock in creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class RawMaterialStockOutListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = RawMaterialStockMovement.objects.filter(
+            company=request.user,
+            movement_type=RawMaterialStockMovement.MovementType.STOCK_OUT,
+        ).select_related(
+            "raw_material",
+            "from_warehouse",
+        )
+
+        search = request.query_params.get("search")
+
+        if search:
+            queryset = queryset.filter(
+                Q(raw_material__name__icontains=search)
+                | Q(raw_material__code__icontains=search)
+            )
+
+        serializer = RawMaterialStockOutSerializer(
+            queryset,
+            many=True
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Raw material stock out movements retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = RawMaterialStockOutSerializer(data=request.data)
+
+        if serializer.is_valid():
+            raw_material = serializer.validated_data["raw_material"]
+            from_warehouse = serializer.validated_data["from_warehouse"]
+
+            if raw_material.company != request.user:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "You cannot create stock out for another company's raw material.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if from_warehouse.company != request.user:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "You cannot stock out from another company's warehouse.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            serializer.save(
+                company=request.user,
+                movement_type=RawMaterialStockMovement.MovementType.STOCK_OUT,
+            )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Raw material stock out created successfully.",
+                    "data": serializer.data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response(
+            {
+                "success": False,
+                "message": "Raw material stock out creation failed.",
+                "errors": serializer.errors,
+            },
+            status=status.HTTP_400_BAD_REQUEST,
         )

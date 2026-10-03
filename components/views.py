@@ -1,6 +1,7 @@
 from django.db import models, transaction
+from django.http import HttpResponse
 from django.utils import timezone
-
+from openpyxl import Workbook, load_workbook
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,7 +10,7 @@ from rest_framework.generics import get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
 
 from organizations.authentication import CustomJWTAuthentication
-from warehouses.models import Warehouse
+from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
 
 from .models import (
     ComponentCategory,
@@ -282,7 +283,52 @@ class ComponentCreateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save(company=request.user)
+        validated_data = serializer.validated_data.copy()
+
+        warehouse = validated_data.pop("warehouse")
+        department = validated_data.pop("department", None)
+        rack = validated_data.pop("rack", None)
+        shelf = validated_data.pop("shelf", None)
+
+        quantity = validated_data.pop("quantity", 0)
+        reserved_quantity = validated_data.pop("reserved_quantity", 0)
+        reorder_level = validated_data.pop("reorder_level", 0)
+        maximum_stock_level = validated_data.pop("maximum_stock_level", 0)
+
+        transaction_date = validated_data.pop("transaction_date", timezone.now())
+
+        remarks = validated_data.pop("remarks", None)
+
+        with transaction.atomic():
+
+            component = Component.objects.create(company=request.user, **validated_data)
+
+            warehouse_stock = ComponentWarehouseStock.objects.create(
+                component=component,
+                warehouse=warehouse,
+                department=department,
+                rack=rack,
+                shelf=shelf,
+                quantity=quantity,
+                reserved_quantity=reserved_quantity,
+                reorder_level=reorder_level,
+                maximum_stock_level=maximum_stock_level,
+            )
+
+            if quantity > 0:
+
+                ComponentStockMovement.objects.create(
+                    company=request.user,
+                    component=component,
+                    movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                    to_warehouse=warehouse,
+                    quantity=quantity,
+                    unit=component.unit_of_measure,
+                    transaction_date=transaction_date,
+                    remarks=remarks,
+                )
+
+        serializer.instance = component
 
         return Response(
             {
@@ -424,6 +470,10 @@ class ComponentRetrieveAPIView(BaseAPIView):
             ).prefetch_related(
                 "documents",
                 "warehouse_stocks",
+                "warehouse_stocks__warehouse",
+                "warehouse_stocks__department",
+                "warehouse_stocks__rack",
+                "warehouse_stocks__shelf",
             ),
             pk=pk,
             company=request.user,
@@ -1157,8 +1207,8 @@ class ComponentStockInAPIView(BaseAPIView):
                 },
             },
             status=status.HTTP_201_CREATED,
-        )
-
+        )   
+ 
 
 # ===============================================================
 # COMPONENT STOCK OUT
@@ -1923,4 +1973,716 @@ class ComponentStockMovementRetrieveAPIView(BaseAPIView):
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+# =============================================================
+# COMPONENT EXPORT VIEW
+# =============================================================
+class ComponentExportView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        company = request.user
+
+        components = Component.objects.filter(company=company).select_related(
+            "category"
+        )
+
+        warehouse_stocks = ComponentWarehouseStock.objects.filter(
+            component__company=company
+        ).select_related(
+            "component",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+        )
+
+        stock_movements = ComponentStockMovement.objects.filter(
+            company=company
+        ).select_related(
+            "component",
+            "from_warehouse",
+            "to_warehouse",
+        )
+
+        workbook = Workbook()
+
+        # ==============================
+        # COMPONENTS SHEET
+        # ==============================
+
+        component_sheet = workbook.active
+        component_sheet.title = "Components"
+
+        component_headers = [
+            "id",
+            "component_name",
+            "component_code",
+            "category_id",
+            "category_name",
+            "part_number",
+            "manufacturer",
+            "model_number",
+            "description",
+            "target_spec_rating",
+            "unit_of_measure",
+            "responsible_engineer",
+            "priority",
+            "status",
+            "target_completion",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+
+        component_sheet.append(component_headers)
+
+        for component in components:
+
+            component_sheet.append(
+                [
+                    component.id,
+                    component.component_name,
+                    component.component_code,
+                    component.category_id,
+                    component.category.category_name if component.category else "",
+                    component.part_number,
+                    component.manufacturer,
+                    component.model_number,
+                    component.description,
+                    component.target_spec_rating,
+                    component.unit_of_measure,
+                    component.responsible_engineer,
+                    component.priority,
+                    component.status,
+                    component.target_completion,
+                    component.is_active,
+                    component.created_at,
+                    component.updated_at,
+                ]
+            )
+
+        # ==============================
+        # WAREHOUSE STOCKS SHEET
+        # ==============================
+
+        stock_sheet = workbook.create_sheet("Warehouse_Stocks")
+
+        stock_headers = [
+            "id",
+            "component_id",
+            "component_code",
+            "component_name",
+            "warehouse_id",
+            "warehouse_name",
+            "department_id",
+            "department_name",
+            "rack_id",
+            "rack_name",
+            "shelf_id",
+            "shelf_name",
+            "quantity",
+            "reserved_quantity",
+            "available_quantity",
+            "reorder_level",
+            "maximum_stock_level",
+            "is_stock_low",
+            "created_at",
+            "updated_at",
+        ]
+
+        stock_sheet.append(stock_headers)
+
+        for stock in warehouse_stocks:
+
+            stock_sheet.append(
+                [
+                    stock.id,
+                    stock.component_id,
+                    stock.component.component_code,
+                    stock.component.component_name,
+                    stock.warehouse_id,
+                    stock.warehouse.name if stock.warehouse else "",
+                    stock.department_id,
+                    stock.department.name if stock.department else "",
+                    stock.rack_id,
+                    stock.rack.name if stock.rack else "",
+                    stock.shelf_id,
+                    stock.shelf.name if stock.shelf else "",
+                    stock.quantity,
+                    stock.reserved_quantity,
+                    stock.available_quantity,
+                    stock.reorder_level,
+                    stock.maximum_stock_level,
+                    stock.is_stock_low,
+                    stock.created_at,
+                    stock.updated_at,
+                ]
+            )
+
+        # ==============================
+        # STOCK MOVEMENTS SHEET
+        # ==============================
+
+        movement_sheet = workbook.create_sheet("Stock_Movements")
+
+        movement_headers = [
+            "id",
+            "component_id",
+            "component_code",
+            "component_name",
+            "movement_type",
+            "from_warehouse_id",
+            "from_warehouse_name",
+            "to_warehouse_id",
+            "to_warehouse_name",
+            "quantity",
+            "unit",
+            "batch_number",
+            "reference_number",
+            "transaction_date",
+            "remarks",
+            "created_at",
+        ]
+
+        movement_sheet.append(movement_headers)
+
+        for movement in stock_movements:
+
+            movement_sheet.append(
+                [
+                    movement.id,
+                    movement.component_id,
+                    movement.component.component_code,
+                    movement.component.component_name,
+                    movement.movement_type,
+                    movement.from_warehouse_id,
+                    movement.from_warehouse.name if movement.from_warehouse else "",
+                    movement.to_warehouse_id,
+                    movement.to_warehouse.name if movement.to_warehouse else "",
+                    movement.quantity,
+                    movement.unit,
+                    movement.batch_number,
+                    movement.reference_number,
+                    movement.transaction_date,
+                    movement.remarks,
+                    movement.created_at,
+                ]
+            )
+
+        # ==============================
+        # AUTO COLUMN WIDTH
+        # ==============================
+
+        for sheet in workbook.worksheets:
+
+            for column in sheet.columns:
+
+                max_length = 0
+
+                column_letter = column[0].column_letter
+
+                for cell in column:
+
+                    if cell.value is not None:
+
+                        length = len(str(cell.value))
+
+                        if length > max_length:
+                            max_length = length
+
+                sheet.column_dimensions[column_letter].width = min(max_length + 2, 40)
+
+        response = HttpResponse(
+            content_type=(
+                "application/vnd.openxmlformats-officedocument." "spreadsheetml.sheet"
+            )
+        )
+
+        response["Content-Disposition"] = 'attachment; filename="Component_Export.xlsx"'
+
+        workbook.save(response)
+
+        return response
+
+
+# ==============================================================
+# COMPONENT EXPORT VIEW
+# ==============================================================
+
+class ComponentImportView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        uploaded_file = request.FILES.get("file")
+
+        if not uploaded_file:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Excel file is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not uploaded_file.name.lower().endswith(".xlsx"):
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only .xlsx Excel files are supported.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+
+            workbook = load_workbook(uploaded_file, data_only=True)
+
+        except Exception as e:
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid Excel file.",
+                    "error": str(e),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        required_sheets = [
+            "Components",
+            "Warehouse_Stocks",
+            "Stock_Movements",
+        ]
+
+        for sheet_name in required_sheets:
+
+            if sheet_name not in workbook.sheetnames:
+
+                return Response(
+                    {
+                        "success": False,
+                        "message": (f"Missing sheet: {sheet_name}"),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        company = request.user
+
+        component_count = 0
+        stock_count = 0
+        movement_count = 0
+
+        errors = []
+
+        # ==================================================
+        # COMPONENTS
+        # ==================================================
+
+        component_sheet = workbook["Components"]
+
+        component_headers = [cell.value for cell in component_sheet[1]]
+
+        for row_number, row in enumerate(
+            component_sheet.iter_rows(min_row=2, values_only=True),
+            start=2,
+        ):
+
+            if not any(row):
+                continue
+
+            data = dict(zip(component_headers, row))
+
+            try:
+
+                component_name = data.get("component_name")
+
+                category_id = data.get("category_id")
+
+                if not component_name:
+
+                    raise ValueError("component_name is required.")
+
+                if not category_id:
+
+                    raise ValueError("category_id is required.")
+
+                category = ComponentCategory.objects.filter(
+                    id=int(category_id),
+                    company=company,
+                ).first()
+
+                if not category:
+
+                    raise ValueError(
+                        "Category not found or does not belong to the company."
+                    )
+
+                component_id = data.get("id")
+
+                if component_id:
+
+                    component = Component.objects.filter(
+                        id=int(component_id),
+                        company=company,
+                    ).first()
+
+                    if not component:
+
+                        raise ValueError(f"Component ID {component_id} not found.")
+
+                else:
+
+                    component = Component.objects.filter(
+                        company=company,
+                        component_name=component_name,
+                    ).first()
+
+                    if not component:
+
+                        component = Component(company=company)
+
+                component.category = category
+                component.component_name = component_name
+                component.part_number = data.get("part_number")
+                component.manufacturer = data.get("manufacturer")
+                component.model_number = data.get("model_number")
+                component.description = data.get("description")
+                component.target_spec_rating = data.get("target_spec_rating")
+                component.unit_of_measure = (
+                    data.get("unit_of_measure") or Component.UnitOfMeasure.PCS
+                )
+                component.responsible_engineer = data.get("responsible_engineer")
+                component.priority = data.get("priority") or Component.Priority.MEDIUM
+                component.status = data.get("status") or Component.Status.ACTIVE
+
+                target_completion = data.get("target_completion")
+
+                if target_completion:
+                    component.target_completion = target_completion
+                else:
+                    component.target_completion = None
+
+                is_active = data.get("is_active")
+
+                if is_active is not None:
+                    if isinstance(is_active, str):
+                        component.is_active = is_active.lower() == "true"
+                    else:
+                        component.is_active = bool(is_active)
+
+                component.save()
+
+                component_count += 1
+
+            except Exception as e:
+
+                errors.append(
+                    {
+                        "sheet": "Components",
+                        "row": row_number,
+                        "error": str(e),
+                    }
+                )
+
+        # ==================================================
+        # WAREHOUSE STOCKS
+        # ==================================================
+
+        stock_sheet = workbook["Warehouse_Stocks"]
+
+        stock_headers = [cell.value for cell in stock_sheet[1]]
+
+        for row_number, row in enumerate(
+            stock_sheet.iter_rows(min_row=2, values_only=True),
+            start=2,
+        ):
+
+            if not any(row):
+                continue
+
+            data = dict(zip(stock_headers, row))
+
+            try:
+
+                component_id = data.get("component_id")
+
+                warehouse_id = data.get("warehouse_id")
+
+                if not component_id:
+                    raise ValueError("component_id is required.")
+
+                if not warehouse_id:
+                    raise ValueError("warehouse_id is required.")
+
+                component = Component.objects.filter(
+                    id=int(component_id),
+                    company=company,
+                ).first()
+
+                if not component:
+                    raise ValueError("Component not found.")
+
+                warehouse = Warehouse.objects.filter(
+                    id=int(warehouse_id),
+                    company=company,
+                ).first()
+
+                if not warehouse:
+                    raise ValueError(
+                        "Warehouse not found or does not belong to the company."
+                    )
+
+                department = None
+                rack = None
+                shelf = None
+
+                department_id = data.get("department_id")
+
+                if department_id:
+
+                    department = WarehouseDepartment.objects.filter(
+                        id=int(department_id),
+                        warehouse=warehouse,
+                    ).first()
+
+                    if not department:
+
+                        raise ValueError(
+                            "Department does not belong to the selected warehouse."
+                        )
+
+                rack_id = data.get("rack_id")
+
+                if rack_id:
+
+                    rack = Rack.objects.filter(
+                        id=int(rack_id),
+                        warehouse=warehouse,
+                    ).first()
+
+                    if not rack:
+
+                        raise ValueError(
+                            "Rack does not belong to the selected warehouse."
+                        )
+
+                shelf_id = data.get("shelf_id")
+
+                if shelf_id:
+
+                    if not rack:
+
+                        raise ValueError("Rack is required when shelf is selected.")
+
+                    shelf = Shelf.objects.filter(
+                        id=int(shelf_id),
+                        rack=rack,
+                    ).first()
+
+                    if not shelf:
+
+                        raise ValueError("Shelf does not belong to the selected rack.")
+
+                quantity = int(data.get("quantity") or 0)
+
+                reserved_quantity = int(data.get("reserved_quantity") or 0)
+
+                reorder_level = int(data.get("reorder_level") or 0)
+
+                maximum_stock_level = int(data.get("maximum_stock_level") or 0)
+
+                if reserved_quantity > quantity:
+
+                    raise ValueError(
+                        "Reserved quantity cannot be greater than quantity."
+                    )
+
+                if maximum_stock_level and reorder_level > maximum_stock_level:
+
+                    raise ValueError(
+                        "Reorder level cannot be greater than maximum stock level."
+                    )
+
+                stock, created = ComponentWarehouseStock.objects.update_or_create(
+                    component=component,
+                    warehouse=warehouse,
+                    defaults={
+                        "department": department,
+                        "rack": rack,
+                        "shelf": shelf,
+                        "quantity": quantity,
+                        "reserved_quantity": reserved_quantity,
+                        "reorder_level": reorder_level,
+                        "maximum_stock_level": maximum_stock_level,
+                    },
+                )
+
+                stock_count += 1
+
+            except Exception as e:
+
+                errors.append(
+                    {
+                        "sheet": "Warehouse_Stocks",
+                        "row": row_number,
+                        "error": str(e),
+                    }
+                )
+
+        # ==================================================
+        # STOCK MOVEMENTS
+        # ==================================================
+
+        movement_sheet = workbook["Stock_Movements"]
+
+        movement_headers = [cell.value for cell in movement_sheet[1]]
+
+        for row_number, row in enumerate(
+            movement_sheet.iter_rows(min_row=2, values_only=True),
+            start=2,
+        ):
+
+            if not any(row):
+                continue
+
+            data = dict(zip(movement_headers, row))
+
+            try:
+
+                movement_id = data.get("id")
+
+                component_id = data.get("component_id")
+
+                movement_type = data.get("movement_type")
+
+                quantity = data.get("quantity")
+
+                if not component_id:
+                    raise ValueError("component_id is required.")
+
+                if not movement_type:
+                    raise ValueError("movement_type is required.")
+
+                if not quantity:
+                    raise ValueError("quantity is required.")
+
+                component = Component.objects.filter(
+                    id=int(component_id),
+                    company=company,
+                ).first()
+
+                if not component:
+
+                    raise ValueError("Component not found.")
+
+                from_warehouse = None
+                to_warehouse = None
+
+                from_warehouse_id = data.get("from_warehouse_id")
+
+                to_warehouse_id = data.get("to_warehouse_id")
+
+                if from_warehouse_id:
+
+                    from_warehouse = Warehouse.objects.filter(
+                        id=int(from_warehouse_id),
+                        company=company,
+                    ).first()
+
+                    if not from_warehouse:
+
+                        raise ValueError("Source warehouse not found.")
+
+                if to_warehouse_id:
+
+                    to_warehouse = Warehouse.objects.filter(
+                        id=int(to_warehouse_id),
+                        company=company,
+                    ).first()
+
+                    if not to_warehouse:
+
+                        raise ValueError("Destination warehouse not found.")
+
+                movement_data = {
+                    "company": company,
+                    "component": component,
+                    "movement_type": movement_type,
+                    "from_warehouse": from_warehouse,
+                    "to_warehouse": to_warehouse,
+                    "quantity": int(quantity),
+                    "unit": data.get("unit") or component.unit_of_measure,
+                    "transaction_date": (
+                        data.get("transaction_date") or timezone.now()
+                    ),
+                    "remarks": data.get("remarks"),
+                }
+
+                if movement_id:
+
+                    movement = ComponentStockMovement.objects.filter(
+                        id=int(movement_id),
+                        company=company,
+                    ).first()
+
+                    if not movement:
+
+                        raise ValueError(f"Movement ID {movement_id} not found.")
+
+                    for field, value in movement_data.items():
+
+                        setattr(movement, field, value)
+
+                    movement.save()
+
+                else:
+
+                    ComponentStockMovement.objects.create(**movement_data)
+
+                movement_count += 1
+
+            except Exception as e:
+
+                errors.append(
+                    {
+                        "sheet": "Stock_Movements",
+                        "row": row_number,
+                        "error": str(e),
+                    }
+                )
+
+        if errors:
+
+            transaction.set_rollback(True)
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "Import failed. No data was imported.",
+                    "errors": errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component data imported successfully.",
+                "data": {
+                    "components": component_count,
+                    "warehouse_stocks": stock_count,
+                    "stock_movements": movement_count,
+                },
+            },
+            status=status.HTTP_201_CREATED,
         )

@@ -33,11 +33,11 @@ INSTALLED_APPS = [
     'products',
     'components',
     'documents',
-    'bom',
     'suppliers',
     'inventory',
     'warehouses',
     'raw_materials',
+    'bom',
 ]
 
 

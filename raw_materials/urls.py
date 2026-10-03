@@ -3,6 +3,8 @@ from django.urls import path
 from .views import (
     RawMaterialListCreateView,
     RawMaterialDetailView,
+    RawMaterialStockInListCreateView,
+    RawMaterialStockOutListCreateView,
     RawMaterialWarehouseStockListCreateView,
     RawMaterialWarehouseStockDetailView,
     RawMaterialStockMovementListCreateView,
@@ -19,4 +21,7 @@ urlpatterns = [
 
     path("movements/", RawMaterialStockMovementListCreateView.as_view(), name="raw-material-movement-list-create"),
     path("movements/<int:pk>/", RawMaterialStockMovementDetailView.as_view(), name="raw-material-movement-detail"),
+
+    path("stock-in/", RawMaterialStockInListCreateView.as_view(), name="raw-material-stock-in",),
+    path("stock-out/", RawMaterialStockOutListCreateView.as_view(), name="raw-material-stock-out",),
 ]

@@ -1,76 +1,85 @@
-from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import F, Sum, DecimalField, ExpressionWrapper
-from organizations.models import Company
 
-class BOM(models.Model):
-    UNIT_CHOICES = [
-        ("NOS", "Nos"),
-        ("PCS", "Pieces"),
-        ("SET", "Set"),
-        ("M", "Meter"),
-        ("CM", "Centimeter"),
-        ("MM", "Millimeter"),
-        ("KG", "Kilogram"),
-        ("GM", "Gram"),
-        ("LTR", "Liter"),
-    ]
+from products.models import Product
+from components.models import Component
+from raw_materials.models import RawMaterial
 
-    company = models.ForeignKey(
-        Company,
-        on_delete=models.CASCADE,
-        related_name="boms"
-    )
-    component = models.OneToOneField(
-        "components.Component",
-        on_delete=models.CASCADE,
-        related_name="bom"
-    )
+
+class ProductRawMaterialBOM(models.Model):
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="raw_material_boms",)
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="raw_material_boms",)
+    raw_material = models.ForeignKey(RawMaterial, on_delete=models.CASCADE, related_name="product_boms",)
     bom_name = models.CharField(max_length=255)
-    part_number = models.CharField(max_length=100, blank=True, null=True)
-    manufacturer = models.CharField(max_length=255, blank=True, null=True)
-    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
-    unit = models.CharField(max_length=20, choices=UNIT_CHOICES, default="NOS")
-    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    supplier = models.CharField(max_length=255, blank=True, null=True)
-    lead_time = models.CharField(max_length=100, blank=True, null=True)
-    remarks = models.TextField(blank=True, null=True)
+    part_number = models.CharField(max_length=100, blank=True, null=True,)
+    manufacturer = models.CharField(max_length=255, blank=True, null=True,)
+    unit_cost = models.DecimalField(max_digits=12,decimal_places=2,default=0,)
+    supplier = models.CharField(max_length=255,blank=True, null=True,)
+    lead_time = models.CharField(max_length=100, blank=True, null=True,)
+    remarks = models.TextField(blank=True, null=True,)
+
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = "boms"
-        ordering = ["bom_name"]
+        db_table = "product_raw_material_bom"
+        ordering = ["-created_at"]
+
         indexes = [
-            models.Index(fields=["company"]),
+            models.Index(fields=["product"]),
             models.Index(fields=["component"]),
-            models.Index(fields=["bom_name"]),
+            models.Index(fields=["raw_material"]),
             models.Index(fields=["is_active"]),
         ]
 
-    @property
-    def total_cost(self):
-        quantity = self.quantity or Decimal("0.00")
-        unit_cost = self.unit_cost or Decimal("0.00")
-        return quantity * unit_cost
+    def __str__(self):
+        return (
+            f"{self.product.name} - "
+            f"{self.component.component_name} - "
+            f"{self.raw_material.name} - "
+            f"{self.bom_name}"
+        )
 
     def clean(self):
-        if self.component_id:
-            if self.company_id != self.component.company_id:
-                raise ValidationError({
-                    "component": "Component and BOM must belong to the same company."
-                })
 
-        if self.quantity <= 0:
-            raise ValidationError({
-                "quantity": "Quantity must be greater than zero."
-            })
+        if self.product_id and self.component_id:
+            if self.product.company_id != self.component.company_id:
+                raise ValidationError(
+                    {
+                        "component": (
+                            "Component must belong to the same company "
+                            "as the product."
+                        )
+                    }
+                )
+
+        if self.product_id and self.raw_material_id:
+            if self.product.company_id != self.raw_material.company_id:
+                raise ValidationError(
+                    {
+                        "raw_material": (
+                            "Raw material must belong to the same company "
+                            "as the product."
+                        )
+                    }
+                )
+
+        if self.component_id and self.raw_material_id:
+            if self.component.company_id != self.raw_material.company_id:
+                raise ValidationError(
+                    {
+                        "raw_material": (
+                            "Raw material must belong to the same company "
+                            "as the component."
+                        )
+                    }
+                )
+
+        if self.unit_cost < 0:
+            raise ValidationError({"unit_cost": "Unit cost cannot be negative."})
 
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f"{self.bom_name} - {self.component.component_name}"

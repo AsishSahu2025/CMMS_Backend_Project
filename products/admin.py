@@ -55,8 +55,6 @@ class ProductAdmin(admin.ModelAdmin):
         "status",
         "product_status",
         "sku",
-        "price",
-        "cost_price",
         "stock_quantity",
         "reserved_quantity",
         "available_quantity",
@@ -158,8 +156,6 @@ class ProductAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "sku",
-                    "price",
-                    "cost_price",
                     "qr_code",
                     "expire_date",
                 )

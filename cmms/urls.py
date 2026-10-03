@@ -6,10 +6,10 @@ urlpatterns = [
     path("organization/", include("organizations.urls")),
     path("product/", include("products.urls")),
     path("component/", include("components.urls")),
-    path("bom/", include("bom.urls")),
     path("documents/", include("documents.urls")),
     path('suppliers/', include("suppliers.urls")),
     path('inventory/', include("inventory.urls")),
     path('warehouses/', include("warehouses.urls")),
     path("raw-materials/", include("raw_materials.urls")),
+    path("bom/", include("bom.urls")),
 ]

@@ -50,6 +50,7 @@ class RawMaterialAdmin(admin.ModelAdmin):
 
 @admin.register(RawMaterialWarehouseStock)
 class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
+
     list_display = (
         "id",
         "raw_material",
@@ -58,6 +59,8 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
         "rack",
         "shelf",
         "quantity",
+        "unit_cost",
+        "total_cost",
         "reserved_quantity",
         "available_quantity",
         "reorder_level",
@@ -65,6 +68,7 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
         "is_stock_low",
         "created_at",
     )
+
     list_filter = (
         "warehouse",
         "department",
@@ -72,18 +76,22 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
         "shelf",
         "created_at",
     )
+
     search_fields = (
         "raw_material__name",
         "raw_material__code",
         "raw_material__material_type",
         "warehouse__name",
     )
+
     readonly_fields = (
+        "total_cost",
         "available_quantity",
         "is_stock_low",
         "created_at",
         "updated_at",
     )
+
     ordering = ("-created_at",)
 
 

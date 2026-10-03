@@ -1005,6 +1005,47 @@ class WarehouseDepartmentDetailView(APIView):
             status=status.HTTP_200_OK,
         )
 
+# =========================================================
+#         WAREHOUSE DEPARTMENT LIST BY WAREHOUSE
+# =========================================================
+class WarehouseDepartmentListView(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, warehouse_id):
+        try:
+            warehouse = Warehouse.objects.get(
+                id=warehouse_id,
+                company=request.user,
+            )
+        except Warehouse.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        departments = WarehouseDepartment.objects.filter(
+            warehouse=warehouse
+        ).order_by("-created_at")
+
+        serializer = WarehouseDepartmentSerializer(
+            departments,
+            many=True,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse department list retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 # ==========================================================
 #                     RACK LIST / CREATE

@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    WarehouseDepartmentListView,
     WarehouseExportView,
     WarehouseTypeListCreateView,
     WarehouseTypeDetailView,
@@ -44,6 +45,7 @@ urlpatterns = [
     # =======================================================
     path("department/", WarehouseDepartmentListCreateView.as_view(), name="warehouse-department-list"),
     path("department/<int:pk>/", WarehouseDepartmentDetailView.as_view(), name="warehouse-department-detail"),
+    path("<int:warehouse_id>/department/", WarehouseDepartmentListView.as_view(), name="warehouse-department-list-by-warehouse"),
 
     # =======================================================
     #                           RACKS

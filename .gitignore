@@ -1,5 +1,7 @@
-.env
+*.pyc
+warehouse_doc*.pyc
+warehouse_documents/.env
 env/
 venv/
 __pycache__/
-*.pyc
+warehouse_documents/

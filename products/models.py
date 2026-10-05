@@ -259,7 +259,7 @@ class ProductRawMaterial(models.Model):
 
 
 class SequenceGenerator(models.Model):
-    ENTITY_CHOICES = [
+    ENTITY_CHOICES = [  
         ("PRODUCT", "Product"),
     ]
 

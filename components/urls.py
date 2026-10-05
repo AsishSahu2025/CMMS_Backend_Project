@@ -12,6 +12,7 @@ from .views import (
     ComponentImportView,
     ComponentListAPIView,
     ComponentRetrieveAPIView,
+    ComponentStockInAPIView,
     ComponentUpdateAPIView,
     ComponentDeleteAPIView,
 
@@ -27,7 +28,6 @@ from .views import (
     ComponentWarehouseStockUpdateAPIView,
     ComponentWarehouseStockDeleteAPIView,
 
-    ComponentStockInAPIView,
     ComponentStockOutAPIView,
     ComponentStockReturnAPIView,
     ComponentStockAdjustmentAPIView,

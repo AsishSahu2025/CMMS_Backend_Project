@@ -39,6 +39,7 @@ from .serializers import (
 #                     PRODUCT
 # =====================================================
 
+
 class ProductCreateView(APIView):
     permission_classes = [IsAuthenticated]
 

@@ -118,9 +118,11 @@ class ComponentDocumentAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
 
 
+
 @admin.register(ComponentWarehouseStock)
 class ComponentWarehouseStockAdmin(admin.ModelAdmin):
-    list_display = (
+
+    list_display = [
         "id",
         "component",
         "warehouse",
@@ -129,47 +131,46 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
         "shelf",
         "quantity",
         "reserved_quantity",
-        "available_quantity_display",
+        "available_quantity",
         "reorder_level",
         "maximum_stock_level",
-        "stock_status",
+        "is_stock_low",
         "created_at",
         "updated_at",
-    )
-    search_fields = (
-        "component__component_code",
-        "component__component_name",
-        "warehouse__name",
-    )
-    list_filter = (
-        "warehouse",
-        "department",
-        "created_at",
-    )
-    autocomplete_fields = (
-        "component",
+    ]
+
+    list_filter = [
         "warehouse",
         "department",
         "rack",
         "shelf",
-    )
-    readonly_fields = (
         "created_at",
         "updated_at",
-    )
-    ordering = ("-created_at",)
+    ]
 
-    @admin.display(description="Available Quantity")
-    def available_quantity_display(self, obj):
-        return obj.available_quantity
+    search_fields = [
+        "component__component_name",
+        "component__part_number",
+        "warehouse__name",
+        "department__name",
+        "rack__name",
+        "shelf__name",
+    ]
 
-    @admin.display(description="Stock Status")
-    def stock_status(self, obj):
-        if obj.is_stock_low:
-            return "LOW"
-        return "AVAILABLE"
+    readonly_fields = [
+        "available_quantity",
+        "is_stock_low",
+        "created_at",
+        "updated_at",
+    ]
 
+    ordering = [
+        "-created_at",
+    ]
 
+    list_per_page = 25
+
+    
 @admin.register(ComponentStockMovement)
 class ComponentStockMovementAdmin(admin.ModelAdmin):
 
@@ -203,6 +204,7 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
 
     readonly_fields = (
         "batch_number",
+        "reference_number",
         "created_at",
     )
 

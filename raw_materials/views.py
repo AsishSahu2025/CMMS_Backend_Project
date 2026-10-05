@@ -6,6 +6,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
+from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
+
 from .models import (
     RawMaterial,
     RawMaterialWarehouseStock,
@@ -19,6 +21,11 @@ from .serializers import (
     RawMaterialWarehouseStockSerializer,
     RawMaterialStockMovementSerializer,
 )
+
+import pandas as pd
+
+from django.http import HttpResponse
+from .models import RawMaterialWarehouseStock
 
 
 class RawMaterialListCreateView(APIView):
@@ -136,7 +143,7 @@ class RawMaterialListCreateView(APIView):
             department=department,
             rack=rack,
             shelf=shelf,
-            **data
+            **data,
         )
 
         if warehouse:
@@ -960,10 +967,7 @@ class RawMaterialStockInListCreateView(APIView):
                 | Q(raw_material__code__icontains=search)
             )
 
-        serializer = RawMaterialStockInSerializer(
-            queryset,
-            many=True
-        )
+        serializer = RawMaterialStockInSerializer(queryset, many=True)
 
         return Response(
             {
@@ -1043,10 +1047,7 @@ class RawMaterialStockOutListCreateView(APIView):
                 | Q(raw_material__code__icontains=search)
             )
 
-        serializer = RawMaterialStockOutSerializer(
-            queryset,
-            many=True
-        )
+        serializer = RawMaterialStockOutSerializer(queryset, many=True)
 
         return Response(
             {
@@ -1104,3 +1105,224 @@ class RawMaterialStockOutListCreateView(APIView):
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+class RawMaterialWarehouseStockExportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        stocks = RawMaterialWarehouseStock.objects.filter(
+            raw_material__company=request.user
+        ).select_related(
+            "raw_material",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+        )
+
+        data = []
+
+        for stock in stocks:
+            data.append(
+                {
+                    "raw_material": stock.raw_material.name,
+                    "raw_material_code": stock.raw_material.code,
+                    "warehouse": stock.warehouse.name,
+                    "department": stock.department.name if stock.department else "",
+                    "rack": stock.rack.name if stock.rack else "",
+                    "shelf": stock.shelf.name if stock.shelf else "",
+                    "quantity": stock.quantity,
+                    "reserved_quantity": stock.reserved_quantity,
+                    "reorder_level": stock.reorder_level,
+                    "maximum_stock_level": stock.maximum_stock_level,
+                    "unit_cost": stock.unit_cost,
+                    "total_cost": stock.total_cost,
+                }
+            )
+
+        df = pd.DataFrame(data)
+
+        response = HttpResponse(
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+        response["Content-Disposition"] = (
+            'attachment; filename="raw_material_warehouse_stock.xlsx"'
+        )
+
+        df.to_excel(response, index=False)
+
+        return response
+
+
+class RawMaterialWarehouseStockImportView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+
+        file = request.FILES.get("file")
+
+        if not file:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Please upload an Excel file.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            df = pd.read_excel(file)
+
+            required_fields = [
+                "raw_material_code",
+                "warehouse",
+                "quantity",
+            ]
+
+            missing_fields = [
+                field for field in required_fields if field not in df.columns
+            ]
+
+            if missing_fields:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Required fields are missing.",
+                        "missing_fields": missing_fields,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            created_count = 0
+            updated_count = 0
+            errors = []
+
+            for index, row in df.iterrows():
+
+                try:
+                    raw_material_code = str(row["raw_material_code"]).strip()
+
+                    warehouse_name = str(row["warehouse"]).strip()
+
+                    raw_material = RawMaterial.objects.filter(
+                        company=request.user,
+                        code=raw_material_code,
+                    ).first()
+
+                    if not raw_material:
+                        raise ValueError(
+                            f"Raw material with code '{raw_material_code}' not found."
+                        )
+
+                    warehouse = Warehouse.objects.filter(
+                        company=request.user,
+                        name=warehouse_name,
+                    ).first()
+
+                    if not warehouse:
+                        raise ValueError(f"Warehouse '{warehouse_name}' not found.")
+
+                    department = None
+                    if pd.notna(row.get("department")):
+                        department = WarehouseDepartment.objects.filter(
+                            warehouse=warehouse,
+                            name=str(row["department"]).strip(),
+                        ).first()
+
+                        if not department:
+                            raise ValueError(
+                                f"Department '{row['department']}' not found."
+                            )
+
+                    rack = None
+                    if pd.notna(row.get("rack")):
+                        rack = Rack.objects.filter(
+                            warehouse=warehouse,
+                            name=str(row["rack"]).strip(),
+                        ).first()
+
+                        if not rack:
+                            raise ValueError(f"Rack '{row['rack']}' not found.")
+
+                    shelf = None
+                    if pd.notna(row.get("shelf")):
+                        if not rack:
+                            raise ValueError("Rack is required when shelf is provided.")
+
+                        shelf = Shelf.objects.filter(
+                            rack=rack,
+                            name=str(row["shelf"]).strip(),
+                        ).first()
+
+                        if not shelf:
+                            raise ValueError(f"Shelf '{row['shelf']}' not found.")
+
+                    stock, created = RawMaterialWarehouseStock.objects.update_or_create(
+                        raw_material=raw_material,
+                        warehouse=warehouse,
+                        defaults={
+                            "department": department,
+                            "rack": rack,
+                            "shelf": shelf,
+                            "quantity": int(row["quantity"]),
+                            "reserved_quantity": (
+                                int(row["reserved_quantity"])
+                                if pd.notna(row.get("reserved_quantity"))
+                                else 0
+                            ),
+                            "reorder_level": (
+                                int(row["reorder_level"])
+                                if pd.notna(row.get("reorder_level"))
+                                else 0
+                            ),
+                            "maximum_stock_level": (
+                                int(row["maximum_stock_level"])
+                                if pd.notna(row.get("maximum_stock_level"))
+                                else 0
+                            ),
+                            "unit_cost": (
+                                row["unit_cost"]
+                                if pd.notna(row.get("unit_cost"))
+                                else 0
+                            ),
+                        },
+                    )
+
+                    if created:
+                        created_count += 1
+                    else:
+                        updated_count += 1
+
+                except Exception as e:
+                    errors.append(
+                        {
+                            "row": index + 2,
+                            "error": str(e),
+                        }
+                    )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Raw material warehouse stock imported successfully.",
+                    "data": {
+                        "created": created_count,
+                        "updated": updated_count,
+                        "errors": errors,
+                    },
+                },
+                status=status.HTTP_201_CREATED,
+            )
+
+        except Exception as e:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Failed to import raw material warehouse stock.",
+                    "error": str(e),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )

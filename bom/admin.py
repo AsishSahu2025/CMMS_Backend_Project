@@ -13,6 +13,7 @@ class ProductRawMaterialBOMAdmin(admin.ModelAdmin):
         "component",
         "raw_material",
         "unit_cost",
+        "total_price",
         "supplier",
         "lead_time",
         "is_active",

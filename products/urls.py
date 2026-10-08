@@ -5,7 +5,7 @@ from .views import (
     ProductComponentListCreateView, ProductComponentDetailView,
     ProductRawMaterialListCreateView, ProductRawMaterialDetailView,
     ProductWarehouseStockListCreateView, ProductWarehouseStockDetailView,
-    ProductStockTransferView, ProductStockMovementListView,
+     ProductStockMovementListView,
     ProductDocumentListCreateView, ProductDocumentDetailView,
 )
 
@@ -21,7 +21,6 @@ urlpatterns = [
     path("raw-materials/<int:raw_material_id>/", ProductRawMaterialDetailView.as_view(), name="product-raw-material-detail"),
     path("warehouse-stocks/", ProductWarehouseStockListCreateView.as_view(), name="product-warehouse-stock-list-create"),
     path("warehouse-stocks/<int:stock_id>/", ProductWarehouseStockDetailView.as_view(), name="product-warehouse-stock-detail"),
-    path("stock-transfer/", ProductStockTransferView.as_view(), name="product-stock-transfer"),
     path("stock-movements/", ProductStockMovementListView.as_view(), name="product-stock-movement-list"),
     path("documents/", ProductDocumentListCreateView.as_view(), name="product-document-list-create"),
     path("documents/<int:document_id>/", ProductDocumentDetailView.as_view(), name="product-document-detail"),

@@ -71,6 +71,64 @@ class RawMaterialWarehouseStockSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def validate(self, attrs):
+        quantity = attrs.get("quantity", 0)
+        reserved_quantity = attrs.get("reserved_quantity", 0)
+        reorder_level = attrs.get("reorder_level", 0)
+        maximum_stock_level = attrs.get("maximum_stock_level", 0)
+
+        if reserved_quantity > quantity:
+            raise serializers.ValidationError(
+                {
+                    "reserved_quantity": "Reserved quantity cannot be greater than quantity."
+                }
+            )
+
+        if maximum_stock_level and reorder_level > maximum_stock_level:
+            raise serializers.ValidationError(
+                {
+                    "reorder_level": "Reorder level cannot be greater than maximum stock level."
+                }
+            )
+
+        if self.instance:
+            raw_material = attrs.get(
+                "raw_material",
+                self.instance.raw_material,
+            )
+            warehouse = attrs.get(
+                "warehouse",
+                self.instance.warehouse,
+            )
+        else:
+            raw_material = attrs.get("raw_material")
+            warehouse = attrs.get("warehouse")
+
+        if raw_material and warehouse:
+            if raw_material.company_id != warehouse.company_id:
+                raise serializers.ValidationError(
+                    {
+                        "warehouse": "Raw material and warehouse must belong to the same company."
+                    }
+                )
+
+            duplicate = RawMaterialWarehouseStock.objects.filter(
+                raw_material=raw_material,
+                warehouse=warehouse,
+            )
+
+            if self.instance:
+                duplicate = duplicate.exclude(id=self.instance.id)
+
+            if duplicate.exists():
+                raise serializers.ValidationError(
+                    {
+                        "warehouse": "Stock for this raw material already exists in this warehouse."
+                    }
+                )
+
+        return attrs
+
 
 class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(source="company.company_name", read_only=True)
@@ -246,10 +304,28 @@ class RawMaterialSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        quantity = attrs.get("quantity", 0)
-        reserved_quantity = attrs.get("reserved_quantity", 0)
-        reorder_level = attrs.get("reorder_level", 0)
-        maximum_stock_level = attrs.get("maximum_stock_level", 0)
+        if self.instance:
+            quantity = attrs.get(
+                "quantity",
+                self.instance.quantity or 0,
+            )
+            reserved_quantity = attrs.get(
+                "reserved_quantity",
+                self.instance.reserved_quantity or 0,
+            )
+            reorder_level = attrs.get(
+                "reorder_level",
+                self.instance.reorder_level or 0,
+            )
+            maximum_stock_level = attrs.get(
+                "maximum_stock_level",
+                self.instance.maximum_stock_level or 0,
+            )
+        else:
+            quantity = attrs.get("quantity", 0)
+            reserved_quantity = attrs.get("reserved_quantity", 0)
+            reorder_level = attrs.get("reorder_level", 0)
+            maximum_stock_level = attrs.get("maximum_stock_level", 0)
 
         if reserved_quantity > quantity:
             raise serializers.ValidationError(
@@ -265,15 +341,101 @@ class RawMaterialSerializer(serializers.ModelSerializer):
                 }
             )
 
-        return attrs
+        warehouse = attrs.get(
+            "warehouse",
+            self.instance.warehouse if self.instance else None,
+        )
 
+        department = attrs.get(
+            "department",
+            self.instance.department if self.instance else None,
+        )
+
+        rack = attrs.get(
+            "rack",
+            self.instance.rack if self.instance else None,
+        )
+
+        shelf = attrs.get(
+            "shelf",
+            self.instance.shelf if self.instance else None,
+        )
+
+        if warehouse and department:
+            if department.warehouse_id != warehouse.id:
+                raise serializers.ValidationError(
+                    {
+                        "department": "Department does not belong to the selected warehouse."
+                    }
+                )
+
+        if warehouse and rack:
+            if rack.warehouse_id != warehouse.id:
+                raise serializers.ValidationError(
+                    {
+                        "rack": "Rack does not belong to the selected warehouse."
+                    }
+                )
+
+        if warehouse and shelf:
+            if shelf.rack.warehouse_id != warehouse.id:
+                raise serializers.ValidationError(
+                    {
+                        "shelf": "Shelf does not belong to the selected warehouse."
+                    }
+                )
+
+        if department and rack:
+            if rack.department_id != department.id:
+                raise serializers.ValidationError(
+                    {
+                        "rack": "Rack does not belong to the selected department."
+                    }
+                )
+
+        if rack and shelf:
+            if shelf.rack_id != rack.id:
+                raise serializers.ValidationError(
+                    {
+                        "shelf": "Shelf does not belong to the selected rack."
+                    }
+                )
+
+        return attrs
 
 class ProductRawMaterialUsageSerializer(serializers.Serializer):
     raw_material = serializers.PrimaryKeyRelatedField(
         queryset=RawMaterial.objects.all()
     )
-    warehouse = serializers.PrimaryKeyRelatedField(queryset=Warehouse.objects.all())
+    warehouse = serializers.PrimaryKeyRelatedField(
+        queryset=Warehouse.objects.all()
+    )
     quantity = serializers.IntegerField(min_value=1)
+
+    def validate(self, attrs):
+        raw_material = attrs.get("raw_material")
+        warehouse = attrs.get("warehouse")
+
+        if raw_material.company_id != warehouse.company_id:
+            raise serializers.ValidationError(
+                {
+                    "warehouse": "Raw material and warehouse must belong to the same company."
+                }
+            )
+
+        stock_exists = RawMaterialWarehouseStock.objects.filter(
+            raw_material=raw_material,
+            warehouse=warehouse,
+        ).exists()
+
+        if not stock_exists:
+            raise serializers.ValidationError(
+                {
+                    "warehouse": "No stock exists for this raw material in the selected warehouse."
+                }
+            )
+
+        return attrs
 
 
 class RawMaterialStockInSerializer(serializers.ModelSerializer):
@@ -327,6 +489,37 @@ class RawMaterialStockInSerializer(serializers.ModelSerializer):
             "movement_type",
             "created_at",
         ]
+
+    def validate(self, attrs):
+        raw_material = attrs.get("raw_material")
+        to_warehouse = attrs.get("to_warehouse")
+        quantity = attrs.get("quantity")
+
+        if raw_material and to_warehouse:
+            if raw_material.company_id != to_warehouse.company_id:
+                raise serializers.ValidationError(
+                    {
+                        "to_warehouse": "Raw material and warehouse must belong to the same company."
+                    }
+                )
+
+        if quantity is not None and quantity <= 0:
+            raise serializers.ValidationError(
+                {
+                    "quantity": "Stock in quantity must be greater than zero."
+                }
+            )
+
+        remarks = attrs.get("remarks")
+
+        if remarks is not None and not str(remarks).strip():
+            raise serializers.ValidationError(
+                {
+                    "remarks": "Remarks cannot be empty."
+                }
+            )
+
+        return attrs
 
     def get_stock(self, obj):
         return (
@@ -418,6 +611,59 @@ class RawMaterialStockOutSerializer(serializers.ModelSerializer):
             "movement_type",
             "created_at",
         ]
+
+    def validate(self, attrs):
+        raw_material = attrs.get("raw_material")
+        from_warehouse = attrs.get("from_warehouse")
+        quantity = attrs.get("quantity")
+
+        if raw_material and from_warehouse:
+            if raw_material.company_id != from_warehouse.company_id:
+                raise serializers.ValidationError(
+                    {
+                        "from_warehouse": "Raw material and warehouse must belong to the same company."
+                    }
+                )
+
+        if quantity is not None and quantity <= 0:
+            raise serializers.ValidationError(
+                {
+                    "quantity": "Stock out quantity must be greater than zero."
+                }
+            )
+
+        if raw_material and from_warehouse and quantity is not None:
+            stock = RawMaterialWarehouseStock.objects.filter(
+                raw_material=raw_material,
+                warehouse=from_warehouse,
+            ).first()
+
+            if not stock:
+                raise serializers.ValidationError(
+                    {
+                        "from_warehouse": "No stock exists for this raw material in the selected warehouse."
+                    }
+                )
+
+            available_quantity = stock.quantity - stock.reserved_quantity
+
+            if quantity > available_quantity:
+                raise serializers.ValidationError(
+                    {
+                        "quantity": "Stock out quantity cannot be greater than available quantity."
+                    }
+                )
+
+        remarks = attrs.get("remarks")
+
+        if remarks is not None and not str(remarks).strip():
+            raise serializers.ValidationError(
+                {
+                    "remarks": "Remarks cannot be empty."
+                }
+            )
+
+        return attrs
 
     def get_stock(self, obj):
         return (

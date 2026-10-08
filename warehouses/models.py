@@ -50,7 +50,6 @@ class Warehouse(models.Model):
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=50, unique=True, blank=True)
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.ACTIVE)
-    parent_warehouse = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="child_warehouses")
     business_unit = models.CharField(max_length=255, blank=True, null=True)
 
     # Location

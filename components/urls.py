@@ -29,10 +29,6 @@ from .views import (
     ComponentWarehouseStockDeleteAPIView,
 
     ComponentStockOutAPIView,
-    ComponentStockReturnAPIView,
-    ComponentStockAdjustmentAPIView,
-    ComponentStockTransferAPIView,
-
     ComponentStockMovementListAPIView,
     ComponentStockMovementRetrieveAPIView,
 )
@@ -70,20 +66,8 @@ urlpatterns = [
     path("stock/update/<int:pk>/", ComponentWarehouseStockUpdateAPIView.as_view()),
     path("stock/delete/<int:pk>/", ComponentWarehouseStockDeleteAPIView.as_view()),
 
-    # Stock In
     path("stock-in/", ComponentStockInAPIView.as_view()),
-
-    # Stock Out
     path("stock-out/", ComponentStockOutAPIView.as_view()),
-
-    # Stock Return
-    path("stock-return/", ComponentStockReturnAPIView.as_view()),
-
-    # Stock Adjustment
-    path("stock-adjustment/", ComponentStockAdjustmentAPIView.as_view()),
-
-    # Stock Transfer
-    path("stock-transfer/", ComponentStockTransferAPIView.as_view()),
 
     # Stock Movement Audit
     path("stock-movement/list/", ComponentStockMovementListAPIView.as_view()),

@@ -48,12 +48,10 @@ class ComponentAdmin(admin.ModelAdmin):
         "component_name",
         "category",
         "part_number",
+        "device",
         "manufacturer",
         "model_number",
-        "unit_of_measure",
-        "priority",
         "status",
-        "target_completion",
         "is_active",
         "created_at",
         "updated_at",
@@ -69,8 +67,6 @@ class ComponentAdmin(admin.ModelAdmin):
     )
     list_filter = (
         "category",
-        "unit_of_measure",
-        "priority",
         "status",
         "is_active",
         "created_at",
@@ -103,7 +99,6 @@ class ComponentDocumentAdmin(admin.ModelAdmin):
         "component__component_code",
         "component__component_name",
         "title",
-        "description",
     )
     list_filter = (
         "document_type",
@@ -129,6 +124,7 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
         "department",
         "rack",
         "shelf",
+        "unit_of_measure",
         "quantity",
         "reserved_quantity",
         "available_quantity",
@@ -181,7 +177,6 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
         "from_warehouse",
         "to_warehouse",
         "quantity",
-        "unit",
         "batch_number",
         "reference_number",
         "transaction_date",
@@ -219,7 +214,6 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
                     "from_warehouse",
                     "to_warehouse",
                     "quantity",
-                    "unit",
                 )
             },
         ),

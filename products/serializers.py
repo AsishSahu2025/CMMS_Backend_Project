@@ -15,6 +15,7 @@ from .models import (
     ProductWarehouseStock,
     ProductStockMovement,
     ProductDocument,
+    TrlChoices,
 )
 
 
@@ -86,12 +87,20 @@ class ProductWarehouseStockSerializer(serializers.ModelSerializer):
         ]
 
 
+from django.db import transaction
+from rest_framework import serializers
+
+from .models import Product, ProductWarehouseStock
+from warehouses.models import Warehouse
+
+
 class ProductCreateSerializer(serializers.ModelSerializer):
 
     warehouse_stocks = ProductWarehouseStockSerializer(many=True, required=False)
 
     class Meta:
         model = Product
+
         fields = [
             "id",
             "product_code",
@@ -135,7 +144,65 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             "product_code",
         ]
 
+    def validate_name(self, value):
+
+        value = value.strip()
+
+        if not value:
+            raise serializers.ValidationError("Product name is required.")
+
+        return value
+
+    def validate_description(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+        return value
+
+    def validate_product_version(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+            if not value:
+                raise serializers.ValidationError("Product version cannot be empty.")
+
+        return value
+
+    def validate_bom_version(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+            if not value:
+                raise serializers.ValidationError("BOM version cannot be empty.")
+
+        return value
+
+    def validate_current_trl(self, value):
+        valid_values = [choice[0] for choice in TrlChoices.choices]
+
+        if value is not None and value not in valid_values:
+            raise serializers.ValidationError(
+                "Invalid Current TRL value."
+            )
+
+        return value
+
+
+    def validate_target_trl(self, value):
+        valid_values = [choice[0] for choice in TrlChoices.choices]
+
+        if value is not None and value not in valid_values:
+            raise serializers.ValidationError(
+                "Invalid Target TRL value."
+            )
+
+        return value
+
     def validate_warehouse_stocks(self, value):
+
         request = self.context.get("request")
 
         if not request:
@@ -145,6 +212,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         warehouse_ids = set()
 
         for stock in value:
+
             warehouse = stock.get("warehouse")
 
             if not warehouse:
@@ -192,6 +260,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             shelf = stock.get("shelf")
 
             if shelf:
+
                 if not rack:
                     raise serializers.ValidationError(
                         {"shelf": ("Rack is required when shelf " "is selected.")}
@@ -205,6 +274,16 @@ class ProductCreateSerializer(serializers.ModelSerializer):
             quantity = stock.get("quantity", 0)
             reserved_quantity = stock.get("reserved_quantity", 0)
 
+            if quantity < 0:
+                raise serializers.ValidationError(
+                    {"quantity": ("Quantity cannot be negative.")}
+                )
+
+            if reserved_quantity < 0:
+                raise serializers.ValidationError(
+                    {"reserved_quantity": ("Reserved quantity cannot be negative.")}
+                )
+
             if reserved_quantity > quantity:
                 raise serializers.ValidationError(
                     {
@@ -215,6 +294,47 @@ class ProductCreateSerializer(serializers.ModelSerializer):
                 )
 
         return value
+
+    def validate(self, attrs):
+        current_trl = attrs.get(
+            "current_trl",
+            self.instance.current_trl if self.instance else None
+        )
+
+        target_trl = attrs.get(
+            "target_trl",
+            self.instance.target_trl if self.instance else None
+        )
+
+        if current_trl and target_trl:
+            current_level = int(current_trl.split()[-1])
+            target_level = int(target_trl.split()[-1])
+
+            if current_level > target_level:
+                raise serializers.ValidationError(
+                    {
+                        "target_trl": "Target TRL cannot be less than Current TRL."
+                    }
+                )
+
+        start_date = attrs.get(
+            "start_date",
+            self.instance.start_date if self.instance else None
+        )
+
+        target_date = attrs.get(
+            "target_date",
+            self.instance.target_date if self.instance else None
+        )
+
+        if start_date and target_date and target_date < start_date:
+            raise serializers.ValidationError(
+                {
+                    "target_date": "Target date cannot be earlier than start date."
+                }
+            )
+
+        return attrs
 
     @transaction.atomic
     def create(self, validated_data):
@@ -231,6 +351,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
         product = Product.objects.create(company=company, **validated_data)
 
         for stock_data in warehouse_stocks_data:
+
             ProductWarehouseStock.objects.create(product=product, **stock_data)
 
         return product
@@ -365,6 +486,114 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate_name(self, value):
+
+        value = value.strip()
+
+        if not value:
+            raise serializers.ValidationError("Product name is required.")
+
+        return value
+
+    def validate_description(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+        return value
+
+    def validate_product_version(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+            if not value:
+                raise serializers.ValidationError("Product version cannot be empty.")
+
+        return value
+
+    def validate_bom_version(self, value):
+
+        if value is not None:
+            value = value.strip()
+
+            if not value:
+                raise serializers.ValidationError("BOM version cannot be empty.")
+
+        return value
+
+    def validate_current_trl(self, value):
+        if value is not None:
+            valid_trl_values = [
+                choice[0]
+                for choice in TrlChoices.choices
+            ]
+
+            if value not in valid_trl_values:
+                raise serializers.ValidationError(
+                    "Current TRL must be a valid TRL value."
+                )
+
+        return value
+
+
+    def validate_target_trl(self, value):
+        if value is not None:
+            valid_trl_values = [
+                choice[0]
+                for choice in TrlChoices.choices
+            ]
+
+            if value not in valid_trl_values:
+                raise serializers.ValidationError(
+                    "Target TRL must be a valid TRL value."
+                )
+
+        return value
+
+    def validate(self, attrs):
+        current_trl = attrs.get(
+            "current_trl",
+            self.instance.current_trl if self.instance else None
+        )
+
+        target_trl = attrs.get(
+            "target_trl",
+            self.instance.target_trl if self.instance else None
+        )
+
+        valid_trl_values = [
+            choice[0]
+            for choice in TrlChoices.choices
+        ]
+
+        if current_trl and current_trl not in valid_trl_values:
+            raise serializers.ValidationError(
+                {
+                    "current_trl": "Current TRL must be a valid TRL value."
+                }
+            )
+
+        if target_trl and target_trl not in valid_trl_values:
+            raise serializers.ValidationError(
+                {
+                    "target_trl": "Target TRL must be a valid TRL value."
+                }
+            )
+
+        if current_trl and target_trl:
+            current_level = int(current_trl.split()[-1])
+            target_level = int(target_trl.split()[-1])
+
+            if current_level > target_level:
+                raise serializers.ValidationError(
+                    {
+                        "target_trl": "Target TRL cannot be less than Current TRL."
+                    }
+                )
+
+        return attrs
+
     def validate_components(self, value):
         request = self.context.get("request")
 
@@ -375,16 +604,16 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 
         for item in value:
             component = item["component"]
-            warehouse = item["warehouse"]
+            warehouse = item.get("warehouse")
 
             if component.company_id != company.id:
                 raise serializers.ValidationError(
-                    {"component": ("Component must belong to the " "same company.")}
+                    {"component": "Component must belong to the same company."}
                 )
 
-            if warehouse.company_id != company.id:
+            if warehouse and warehouse.company_id != company.id:
                 raise serializers.ValidationError(
-                    {"warehouse": ("Warehouse must belong to the " "same company.")}
+                    {"warehouse": "Warehouse must belong to the same company."}
                 )
 
         return value
@@ -423,23 +652,15 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
 
         if not request:
-            raise serializers.ValidationError(
-                "Request context is required."
-            )
+            raise serializers.ValidationError("Request context is required.")
 
         company = request.user
 
-        warehouse_stocks_data = validated_data.pop(
-            "warehouse_stocks", None
-        )
+        warehouse_stocks_data = validated_data.pop("warehouse_stocks", None)
 
-        components_data = validated_data.pop(
-            "components", []
-        )
+        components_data = validated_data.pop("components", [])
 
-        raw_materials_data = validated_data.pop(
-            "raw_materials", []
-        )
+        raw_materials_data = validated_data.pop("raw_materials", [])
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -453,10 +674,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
         if warehouse_stocks_data is not None:
 
             existing_stock_ids = set(
-                instance.warehouse_stocks.values_list(
-                    "id",
-                    flat=True
-                )
+                instance.warehouse_stocks.values_list("id", flat=True)
             )
 
             received_stock_ids = set()
@@ -471,8 +689,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 
                     try:
                         stock = ProductWarehouseStock.objects.get(
-                            id=stock_id,
-                            product=instance
+                            id=stock_id, product=instance
                         )
 
                     except ProductWarehouseStock.DoesNotExist:
@@ -497,46 +714,33 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
 
                     warehouse = stock_data["warehouse"]
 
-                    existing_stock = (
-                        ProductWarehouseStock.objects.filter(
-                            product=instance,
-                            warehouse=warehouse
-                        ).first()
-                    )
+                    existing_stock = ProductWarehouseStock.objects.filter(
+                        product=instance, warehouse=warehouse
+                    ).first()
 
                     if existing_stock:
 
                         for attr, value in stock_data.items():
-                            setattr(
-                                existing_stock,
-                                attr,
-                                value
-                            )
+                            setattr(existing_stock, attr, value)
 
                         existing_stock.save()
 
-                        received_stock_ids.add(
-                            existing_stock.id
-                        )
+                        received_stock_ids.add(existing_stock.id)
 
                     else:
 
                         stock = ProductWarehouseStock.objects.create(
-                            product=instance,
-                            **stock_data
+                            product=instance, **stock_data
                         )
 
                         received_stock_ids.add(stock.id)
 
-            stock_ids_to_delete = (
-                existing_stock_ids - received_stock_ids
-            )
+            stock_ids_to_delete = existing_stock_ids - received_stock_ids
 
             if stock_ids_to_delete:
 
                 ProductWarehouseStock.objects.filter(
-                    product=instance,
-                    id__in=stock_ids_to_delete
+                    product=instance, id__in=stock_ids_to_delete
                 ).delete()
 
         # ---------------------------------------------------------
@@ -548,14 +752,11 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
             component = item["component"]
             warehouse = item["warehouse"]
             quantity = item["quantity"]
+            unit = item.get("unit", "PCS")
 
             stock = (
-                ComponentWarehouseStock.objects
-                .select_for_update()
-                .filter(
-                    component=component,
-                    warehouse=warehouse
-                )
+                ComponentWarehouseStock.objects.select_for_update()
+                .filter(component=component, warehouse=warehouse)
                 .first()
             )
 
@@ -570,10 +771,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                     }
                 )
 
-            available_quantity = (
-                stock.quantity -
-                stock.reserved_quantity
-            )
+            available_quantity = stock.quantity - stock.reserved_quantity
 
             if quantity > available_quantity:
                 raise serializers.ValidationError(
@@ -593,17 +791,10 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
             ComponentStockMovement.objects.create(
                 company=company,
                 component=component,
-                movement_type=(
-                    ComponentStockMovement.MovementType.STOCK_OUT
-                ),
+                movement_type=(ComponentStockMovement.MovementType.STOCK_OUT),
                 from_warehouse=warehouse,
                 to_warehouse=None,
                 quantity=quantity,
-                unit=getattr(
-                    component,
-                    "unit_of_measure",
-                    ""
-                ),
                 remarks=(
                     f"Component used for product "
                     f"{instance.product_code} - "
@@ -615,17 +806,10 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                 product=instance,
                 component=component,
                 quantity=quantity,
-                unit=getattr(
-                    component,
-                    "unit_of_measure",
-                    ""
-                ),
+                unit=unit,
                 is_optional=False,
                 is_active=True,
-                remarks=(
-                    f"Used for product "
-                    f"{instance.product_code}"
-                ),
+                remarks=(f"Used for product " f"{instance.product_code}"),
             )
 
         # ---------------------------------------------------------
@@ -639,12 +823,8 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
             quantity = item["quantity"]
 
             stock = (
-                RawMaterialWarehouseStock.objects
-                .select_for_update()
-                .filter(
-                    raw_material=raw_material,
-                    warehouse=warehouse
-                )
+                RawMaterialWarehouseStock.objects.select_for_update()
+                .filter(raw_material=raw_material, warehouse=warehouse)
                 .first()
             )
 
@@ -659,10 +839,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                     }
                 )
 
-            available_quantity = (
-                stock.quantity -
-                stock.reserved_quantity
-            )
+            available_quantity = stock.quantity - stock.reserved_quantity
 
             if quantity > available_quantity:
                 raise serializers.ValidationError(
@@ -682,9 +859,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
             RawMaterialStockMovement.objects.create(
                 company=company,
                 raw_material=raw_material,
-                movement_type=(
-                    RawMaterialStockMovement.MovementType.STOCK_OUT
-                ),
+                movement_type=(RawMaterialStockMovement.MovementType.STOCK_OUT),
                 from_warehouse=warehouse,
                 to_warehouse=None,
                 quantity=quantity,
@@ -702,10 +877,7 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                 unit=raw_material.unit,
                 is_optional=False,
                 is_active=True,
-                remarks=(
-                    f"Used for product "
-                    f"{instance.product_code}"
-                ),
+                remarks=(f"Used for product " f"{instance.product_code}"),
             )
 
         return instance

@@ -60,27 +60,11 @@ class ComponentCategory(models.Model):
 
 class Component(models.Model):
 
-    class Priority(models.TextChoices):
-        LOW = "LOW", "Low"
-        MEDIUM = "MEDIUM", "Medium"
-        HIGH = "HIGH", "High"
-        CRITICAL = "CRITICAL", "Critical"
-
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Active"
         INACTIVE = "INACTIVE", "Inactive"
         UNDER_DEVELOPMENT = "UNDER_DEVELOPMENT", "Under Development"
         OBSOLETE = "OBSOLETE", "Obsolete"
-
-    class UnitOfMeasure(models.TextChoices):
-        PCS = "PCS", "Pieces"
-        KG = "KG", "Kilogram"
-        GRAM = "GRAM", "Gram"
-        LITER = "LITER", "Liter"
-        METER = "METER", "Meter"
-        SET = "SET", "Set"
-        BOX = "BOX", "Box"
-        PACK = "PACK", "Pack"
 
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="components")
     category = models.ForeignKey(ComponentCategory, on_delete=models.CASCADE, related_name="components")
@@ -89,13 +73,11 @@ class Component(models.Model):
     part_number = models.CharField(max_length=100, blank=True, null=True)
     manufacturer = models.CharField(max_length=255, blank=True, null=True)
     model_number = models.CharField(max_length=100, blank=True, null=True)
+    device = models.CharField(max_length=255, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
     target_spec_rating = models.CharField(max_length=255, blank=True, null=True)
-    unit_of_measure = models.CharField(max_length=20, choices=UnitOfMeasure.choices, default=UnitOfMeasure.PCS)
     responsible_engineer = models.CharField(max_length=255, blank=True, null=True)
-    priority = models.CharField(max_length=20, choices=Priority.choices, default=Priority.MEDIUM)
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.ACTIVE)
-    target_completion = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -115,7 +97,6 @@ class Component(models.Model):
             models.Index(fields=["part_number"]),
             models.Index(fields=["manufacturer"]),
             models.Index(fields=["status"]),
-            models.Index(fields=["priority"]),
             models.Index(fields=["is_active"]),
         ]
 
@@ -175,7 +156,6 @@ class ComponentDocument(models.Model):
     document_type = models.CharField(max_length=30, choices=DocumentType.choices)
     document = models.FileField(upload_to="component_documents/")
     title = models.CharField(max_length=255, blank=True, null=True)
-    description = models.TextField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -195,30 +175,48 @@ class ComponentDocument(models.Model):
 
 class ComponentWarehouseStock(models.Model):
 
+    class UnitOfMeasure(models.TextChoices):
+        PCS = "PCS", "Pieces"
+        KG = "KG", "Kilogram"
+        GRAM = "GRAM", "Gram"
+        LITER = "LITER", "Liter"
+        METER = "METER", "Meter"
+        SET = "SET", "Set"
+        BOX = "BOX", "Box"
+        PACK = "PACK", "Pack"
+
     component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="warehouse_stocks")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="component_stocks")
     department = models.ForeignKey(WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
     rack = models.ForeignKey(Rack, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
-    shelf = models.ForeignKey(Shelf, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    shelf = models.ForeignKey(Shelf,on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
     quantity = models.PositiveIntegerField(default=0)
+    unit_of_measure = models.CharField(max_length=20, choices=UnitOfMeasure.choices, default=UnitOfMeasure.PCS)
     reserved_quantity = models.PositiveIntegerField(default=0)
     reorder_level = models.PositiveIntegerField(default=0)
     maximum_stock_level = models.PositiveIntegerField(default=0)
+
     created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    updated_at = models.DateTimeField(auto_now=True) 
 
     class Meta:
         db_table = "component_warehouse_stock"
         ordering = ["-created_at"]
+
         constraints = [
-            models.UniqueConstraint(fields=["component", "warehouse"], name="unique_component_warehouse_stock"),
+            models.UniqueConstraint(
+                fields=["component", "warehouse"],
+                name="unique_component_warehouse_stock"
+            ),
         ]
+
         indexes = [
             models.Index(fields=["component"]),
             models.Index(fields=["warehouse"]),
             models.Index(fields=["department"]),
             models.Index(fields=["rack"]),
             models.Index(fields=["shelf"]),
+            models.Index(fields=["unit_of_measure"]),
         ]
 
     def __str__(self):
@@ -233,6 +231,7 @@ class ComponentWarehouseStock(models.Model):
         return self.available_quantity <= self.reorder_level
 
     def clean(self):
+
         if self.component_id and self.warehouse_id:
             if self.component.company_id != self.warehouse.company_id:
                 raise ValidationError({
@@ -240,6 +239,7 @@ class ComponentWarehouseStock(models.Model):
                 })
 
         if self.department_id:
+
             if not self.warehouse_id:
                 raise ValidationError({
                     "warehouse": "Warehouse is required when department is selected."
@@ -251,6 +251,7 @@ class ComponentWarehouseStock(models.Model):
                 })
 
         if self.rack_id:
+
             if not self.warehouse_id:
                 raise ValidationError({
                     "warehouse": "Warehouse is required when rack is selected."
@@ -262,6 +263,7 @@ class ComponentWarehouseStock(models.Model):
                 })
 
         if self.shelf_id:
+
             if not self.rack_id:
                 raise ValidationError({
                     "rack": "Rack is required when shelf is selected."
@@ -305,7 +307,6 @@ class ComponentStockMovement(models.Model):
     from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from")
     to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to")
     quantity = models.PositiveIntegerField()
-    unit = models.CharField(max_length=20, blank=True)
     batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     reference_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     transaction_date = models.DateTimeField(default=timezone.now)

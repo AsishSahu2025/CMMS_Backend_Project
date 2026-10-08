@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
 from .models import Company
 from .serializers import CompanySerializer
 from .authentication import CustomJWTAuthentication
@@ -69,9 +69,18 @@ class CompanyLoginView(APIView):
         email = request.data.get("email")
         password = request.data.get("password")
 
-        if (not phone and not email) or (phone and email):
+        if not phone and not email:
             return Response(
                 {"success": False, "message": "Provide either phone or email."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if phone and email:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Provide either phone or email, not both.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -82,8 +91,10 @@ class CompanyLoginView(APIView):
             )
 
         if email:
-            company = Company.objects.filter(email=email).first()
+            email = email.strip().lower()
+            company = Company.objects.filter(email__iexact=email).first()
         else:
+            phone = phone.strip()
             company = Company.objects.filter(phone=phone).first()
 
         if not company:
@@ -100,16 +111,85 @@ class CompanyLoginView(APIView):
 
         token = get_tokens_for_company(company)
 
+        company_serializer = CompanySerializer(company)
+
         return Response(
             {
                 "success": True,
                 "message": "Login successful.",
                 "token": token,
+                "company": company_serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
+# ===============================================================
+#                       REFRESH ACCESS TOKEN
+# ===============================================================
 
+class CompanyRefreshTokenView(APIView):
+
+    def post(self, request):
+
+        refresh_token = request.data.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Refresh token is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            refresh = RefreshToken(refresh_token)
+
+            company_id = refresh.get("company_id")
+
+            if not company_id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid refresh token.",
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            company = Company.objects.filter(
+                id=company_id
+            ).first()
+
+            if not company:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Company not found.",
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            access_token = refresh.access_token
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Access token refreshed successfully.",
+                    "access": str(access_token),
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except TokenError:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid or expired refresh token.",
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        
 # ==========================================================
 #                          PROFILE
 # ==========================================================

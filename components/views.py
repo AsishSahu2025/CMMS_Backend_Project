@@ -284,58 +284,31 @@ class ComponentCreateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        validated_data = serializer.validated_data.copy()
-
-        warehouse = validated_data.pop("warehouse")
-        department = validated_data.pop("department", None)
-        rack = validated_data.pop("rack", None)
-        shelf = validated_data.pop("shelf", None)
-
-        quantity = validated_data.pop("quantity", 0)
-        reserved_quantity = validated_data.pop("reserved_quantity", 0)
-        reorder_level = validated_data.pop("reorder_level", 0)
-        maximum_stock_level = validated_data.pop("maximum_stock_level", 0)
-
-        transaction_date = validated_data.pop("transaction_date", timezone.now())
-
-        remarks = validated_data.pop("remarks", None)
+        photo = request.FILES.get("photo")
 
         with transaction.atomic():
 
+            validated_data = serializer.validated_data.copy()
+
+            validated_data.pop("photo", None)
+
             component = Component.objects.create(company=request.user, **validated_data)
 
-            warehouse_stock = ComponentWarehouseStock.objects.create(
-                component=component,
-                warehouse=warehouse,
-                department=department,
-                rack=rack,
-                shelf=shelf,
-                quantity=quantity,
-                reserved_quantity=reserved_quantity,
-                reorder_level=reorder_level,
-                maximum_stock_level=maximum_stock_level,
-            )
-
-            if quantity > 0:
-
-                ComponentStockMovement.objects.create(
-                    company=request.user,
+            if photo:
+                ComponentDocument.objects.create(
                     component=component,
-                    movement_type=ComponentStockMovement.MovementType.STOCK_IN,
-                    to_warehouse=warehouse,
-                    quantity=quantity,
-                    unit=component.unit_of_measure,
-                    transaction_date=transaction_date,
-                    remarks=remarks,
+                    document_type=ComponentDocument.DocumentType.IMAGE,
+                    document=photo,
+                    title="Component Photo",
                 )
-
-        serializer.instance = component
 
         return Response(
             {
                 "success": True,
                 "message": "Component created successfully.",
-                "data": serializer.data,
+                "data": ComponentSerializer(
+                    component, context={"request": request}
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -367,11 +340,6 @@ class ComponentListAPIView(BaseAPIView):
 
         if category:
             queryset = queryset.filter(category_id=category)
-
-        priority = request.query_params.get("priority")
-
-        if priority:
-            queryset = queryset.filter(priority__iexact=priority)
 
         component_status = request.query_params.get("status")
 
@@ -410,9 +378,7 @@ class ComponentListAPIView(BaseAPIView):
         allowed_ordering_fields = [
             "component_name",
             "component_code",
-            "priority",
             "status",
-            "target_completion",
             "created_at",
             "updated_at",
         ]
@@ -502,6 +468,7 @@ class ComponentRetrieveAPIView(BaseAPIView):
 
 class ComponentUpdateAPIView(BaseAPIView):
 
+    @transaction.atomic
     def put(self, request, pk):
 
         component = get_object_or_404(
@@ -509,6 +476,8 @@ class ComponentUpdateAPIView(BaseAPIView):
             pk=pk,
             company=request.user,
         )
+
+        warehouse_stocks = request.data.get("warehouse_stocks")
 
         serializer = ComponentSerializer(
             component,
@@ -518,17 +487,25 @@ class ComponentUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save(company=request.user)
+        serializer.validated_data.pop("warehouse_stocks", None)
+
+        component = serializer.save(company=request.user)
+
+        if warehouse_stocks is not None:
+            self.update_warehouse_stocks(component, warehouse_stocks, request.user)
 
         return Response(
             {
                 "success": True,
                 "message": "Component updated successfully.",
-                "data": serializer.data,
+                "data": ComponentSerializer(
+                    component, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def patch(self, request, pk):
 
         component = get_object_or_404(
@@ -536,6 +513,8 @@ class ComponentUpdateAPIView(BaseAPIView):
             pk=pk,
             company=request.user,
         )
+
+        warehouse_stocks = request.data.get("warehouse_stocks")
 
         serializer = ComponentSerializer(
             component,
@@ -546,16 +525,149 @@ class ComponentUpdateAPIView(BaseAPIView):
 
         serializer.is_valid(raise_exception=True)
 
-        serializer.save(company=request.user)
+        serializer.validated_data.pop("warehouse_stocks", None)
+
+        component = serializer.save(company=request.user)
+
+        if warehouse_stocks is not None:
+            self.update_warehouse_stocks(component, warehouse_stocks, request.user)
 
         return Response(
             {
                 "success": True,
                 "message": "Component updated successfully.",
-                "data": serializer.data,
+                "data": ComponentSerializer(
+                    component, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
+
+    def update_warehouse_stocks(self, component, warehouse_stocks, company):
+
+        for stock_data in warehouse_stocks:
+
+            stock_id = stock_data.get("id")
+            warehouse_id = stock_data.get("warehouse")
+
+            warehouse = get_object_or_404(
+                Warehouse,
+                id=warehouse_id,
+                company=company,
+            )
+
+            stock_data = stock_data.copy()
+            stock_data.pop("id", None)
+            stock_data.pop("component", None)
+
+            new_quantity = stock_data.get("quantity")
+
+            if new_quantity is None:
+                continue
+
+            new_quantity = int(new_quantity)
+
+            # ==========================================================
+            # FIND EXISTING STOCK
+            # ==========================================================
+
+            if stock_id:
+
+                stock = get_object_or_404(
+                    ComponentWarehouseStock,
+                    id=stock_id,
+                    component=component,
+                    warehouse=warehouse,
+                )
+
+            else:
+
+                stock = ComponentWarehouseStock.objects.filter(
+                    component=component,
+                    warehouse=warehouse,
+                ).first()
+
+            # ==========================================================
+            # NEW WAREHOUSE STOCK
+            # ==========================================================
+
+            if stock is None:
+
+                serializer = ComponentWarehouseStockSerializer(data=stock_data)
+
+                serializer.is_valid(raise_exception=True)
+
+                stock = serializer.save(
+                    component=component,
+                    warehouse=warehouse,
+                )
+
+                # Create STOCK_IN movement
+                if stock.quantity > 0:
+
+                    ComponentStockMovement.objects.create(
+                        company=company,
+                        component=component,
+                        movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                        to_warehouse=warehouse,
+                        quantity=stock.quantity,
+                        transaction_date=timezone.now(),
+                        remarks="Initial stock added to warehouse",
+                    )
+
+            # ==========================================================
+            # EXISTING WAREHOUSE STOCK
+            # ==========================================================
+
+            else:
+
+                old_quantity = stock.quantity
+
+                serializer = ComponentWarehouseStockSerializer(
+                    stock,
+                    data=stock_data,
+                    partial=True,
+                )
+
+                serializer.is_valid(raise_exception=True)
+
+                stock = serializer.save()
+
+                # ======================================================
+                # STOCK IN
+                # ======================================================
+
+                if new_quantity > old_quantity:
+
+                    quantity_added = new_quantity - old_quantity
+
+                    ComponentStockMovement.objects.create(
+                        company=company,
+                        component=component,
+                        movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                        to_warehouse=warehouse,
+                        quantity=quantity_added,
+                        transaction_date=timezone.now(),
+                        remarks="Stock increased during component update",
+                    )
+
+                # ======================================================
+                # STOCK OUT
+                # ======================================================
+
+                elif new_quantity < old_quantity:
+
+                    quantity_removed = old_quantity - new_quantity
+
+                    ComponentStockMovement.objects.create(
+                        company=company,
+                        component=component,
+                        movement_type=ComponentStockMovement.MovementType.STOCK_OUT,
+                        from_warehouse=warehouse,
+                        quantity=quantity_removed,
+                        transaction_date=timezone.now(),
+                        remarks="Stock decreased during component update",
+                    )
 
 
 # ===============================================================
@@ -678,7 +790,6 @@ class ComponentDocumentListAPIView(BaseAPIView):
 
             queryset = queryset.filter(
                 models.Q(title__icontains=search)
-                | models.Q(description__icontains=search)
                 | models.Q(component__component_name__icontains=search)
                 | models.Q(component__component_code__icontains=search)
             )
@@ -882,11 +993,8 @@ class ComponentWarehouseStockCreateAPIView(BaseAPIView):
 
 
 # ===============================================================
-# COMPONENT WAREHOUSE STOCK LIST
-# FILTER + SEARCH
+# COMPONENT WAREHOUSE STOCK LIST    FILTER + SEARCH
 # ===============================================================
-
-
 class ComponentWarehouseStockListAPIView(BaseAPIView):
 
     def get(self, request):
@@ -1145,9 +1253,9 @@ class ComponentStockInAPIView(BaseAPIView):
                     "warehouse": movement.to_warehouse.id,
                     "warehouse_name": movement.to_warehouse.name,
                     "quantity_received": movement.quantity,
+                    "unit_of_measure": stock.unit_of_measure if stock else None,
                     "current_quantity": stock.quantity if stock else 0,
                     "available_quantity": (stock.available_quantity if stock else 0),
-                    "unit": movement.unit,
                     "batch_number": movement.batch_number,
                     "reference_number": movement.reference_number,
                     "transaction_date": movement.transaction_date,
@@ -1232,9 +1340,9 @@ class ComponentStockOutAPIView(BaseAPIView):
                         else None
                     ),
                     "quantity_issued": movement.quantity,
+                    "unit_of_measure": stock.unit_of_measure if stock else None,
                     "current_quantity": stock.quantity if stock else 0,
                     "available_quantity": (stock.available_quantity if stock else 0),
-                    "unit": movement.unit,
                     "batch_number": movement.batch_number,
                     "reference_number": movement.reference_number,
                     "transaction_date": movement.transaction_date,
@@ -1250,504 +1358,6 @@ class ComponentStockOutAPIView(BaseAPIView):
                 "data": data,
             },
             status=status.HTTP_200_OK,
-        )
-
-
-# ===============================================================
-# COMPONENT STOCK RETURN
-# ONE WAREHOUSE
-# ===============================================================
-
-
-class ComponentStockReturnAPIView(BaseAPIView):
-
-    @transaction.atomic
-    def post(self, request):
-
-        component_id = request.data.get("component")
-        warehouse_id = request.data.get("warehouse")
-        quantity = request.data.get("quantity")
-        unit = request.data.get("unit")
-        transaction_date = request.data.get("transaction_date")
-        remarks = request.data.get("remarks")
-
-        if not component_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Component is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not warehouse_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Warehouse is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            quantity = int(quantity)
-        except (TypeError, ValueError):
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be a valid number.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if quantity <= 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be greater than zero.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        component = get_object_or_404(
-            Component,
-            pk=component_id,
-            company=request.user,
-        )
-
-        warehouse = get_object_or_404(
-            Warehouse,
-            pk=warehouse_id,
-            company=request.user,
-        )
-
-        (
-            stock,
-            created,
-        ) = ComponentWarehouseStock.objects.select_for_update().get_or_create(
-            component=component,
-            warehouse=warehouse,
-            defaults={
-                "quantity": 0,
-                "reserved_quantity": 0,
-            },
-        )
-
-        stock.quantity += quantity
-
-        stock.save(
-            update_fields=[
-                "quantity",
-                "updated_at",
-            ]
-        )
-
-        if not transaction_date:
-            transaction_date = timezone.now()
-
-        movement = ComponentStockMovement.objects.create(
-            company=request.user,
-            component=component,
-            movement_type=ComponentStockMovement.MovementType.RETURN,
-            to_warehouse=warehouse,
-            quantity=quantity,
-            unit=unit or component.unit_of_measure,
-            transaction_date=transaction_date,
-            remarks=remarks,
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Component stock returned successfully.",
-                "data": {
-                    "movement_id": movement.id,
-                    "component": component.id,
-                    "component_name": component.component_name,
-                    "component_code": component.component_code,
-                    "warehouse": warehouse.id,
-                    "warehouse_name": warehouse.name,
-                    "quantity_returned": quantity,
-                    "current_quantity": stock.quantity,
-                    "available_quantity": stock.available_quantity,
-                    "unit": movement.unit,
-                    "batch_number": movement.batch_number,
-                    "reference_number": movement.reference_number,
-                    "transaction_date": movement.transaction_date,
-                },
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-# ===============================================================
-# COMPONENT STOCK TRANSFER
-# TWO WAREHOUSES
-# ===============================================================
-
-
-class ComponentStockTransferAPIView(BaseAPIView):
-
-    @transaction.atomic
-    def post(self, request):
-
-        component_id = request.data.get("component")
-        from_warehouse_id = request.data.get("from_warehouse")
-        to_warehouse_id = request.data.get("to_warehouse")
-        quantity = request.data.get("quantity")
-        unit = request.data.get("unit")
-        transaction_date = request.data.get("transaction_date")
-        remarks = request.data.get("remarks")
-
-        if not component_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Component is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not from_warehouse_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Source warehouse is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not to_warehouse_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Destination warehouse is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if str(from_warehouse_id) == str(to_warehouse_id):
-            return Response(
-                {
-                    "success": False,
-                    "message": "Source and destination warehouse cannot be the same.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            quantity = int(quantity)
-        except (TypeError, ValueError):
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be a valid number.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if quantity <= 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be greater than zero.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        component = get_object_or_404(
-            Component,
-            pk=component_id,
-            company=request.user,
-        )
-
-        from_warehouse = get_object_or_404(
-            Warehouse,
-            pk=from_warehouse_id,
-            company=request.user,
-        )
-
-        to_warehouse = get_object_or_404(
-            Warehouse,
-            pk=to_warehouse_id,
-            company=request.user,
-        )
-
-        source_stock = (
-            ComponentWarehouseStock.objects.select_for_update()
-            .filter(
-                component=component,
-                warehouse=from_warehouse,
-            )
-            .first()
-        )
-
-        if not source_stock:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Component stock does not exist in the source warehouse.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if source_stock.available_quantity < quantity:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Insufficient available component stock.",
-                    "available_quantity": source_stock.available_quantity,
-                    "requested_quantity": quantity,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        destination_stock = (
-            ComponentWarehouseStock.objects.select_for_update()
-            .filter(
-                component=component,
-                warehouse=to_warehouse,
-            )
-            .first()
-        )
-
-        if not destination_stock:
-
-            destination_stock = ComponentWarehouseStock.objects.create(
-                component=component,
-                warehouse=to_warehouse,
-                quantity=0,
-                reserved_quantity=0,
-            )
-
-        source_stock.quantity -= quantity
-
-        source_stock.save(
-            update_fields=[
-                "quantity",
-                "updated_at",
-            ]
-        )
-
-        destination_stock.quantity += quantity
-
-        destination_stock.save(
-            update_fields=[
-                "quantity",
-                "updated_at",
-            ]
-        )
-
-        if not transaction_date:
-            transaction_date = timezone.now()
-
-        movement = ComponentStockMovement.objects.create(
-            company=request.user,
-            component=component,
-            movement_type=ComponentStockMovement.MovementType.TRANSFER,
-            from_warehouse=from_warehouse,
-            to_warehouse=to_warehouse,
-            quantity=quantity,
-            unit=unit or component.unit_of_measure,
-            transaction_date=transaction_date,
-            remarks=remarks,
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Component stock transferred successfully.",
-                "data": {
-                    "movement_id": movement.id,
-                    "component": component.id,
-                    "component_name": component.component_name,
-                    "component_code": component.component_code,
-                    "from_warehouse": from_warehouse.id,
-                    "from_warehouse_name": from_warehouse.name,
-                    "to_warehouse": to_warehouse.id,
-                    "to_warehouse_name": to_warehouse.name,
-                    "quantity": quantity,
-                    "unit": movement.unit,
-                    "source_current_quantity": source_stock.quantity,
-                    "source_available_quantity": source_stock.available_quantity,
-                    "destination_current_quantity": destination_stock.quantity,
-                    "destination_available_quantity": destination_stock.available_quantity,
-                    "batch_number": movement.batch_number,
-                    "reference_number": movement.reference_number,
-                    "transaction_date": movement.transaction_date,
-                },
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# ===============================================================
-# COMPONENT STOCK ADJUSTMENT
-# ONE WAREHOUSE
-# ===============================================================
-
-
-class ComponentStockAdjustmentAPIView(BaseAPIView):
-
-    @transaction.atomic
-    def post(self, request):
-
-        component_id = request.data.get("component")
-        warehouse_id = request.data.get("warehouse")
-        quantity = request.data.get("quantity")
-        adjustment_type = request.data.get("adjustment_type")
-        unit = request.data.get("unit")
-        transaction_date = request.data.get("transaction_date")
-        remarks = request.data.get("remarks")
-
-        if not component_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Component is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not warehouse_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Warehouse is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if adjustment_type not in ["INCREASE", "DECREASE"]:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Adjustment type must be INCREASE or DECREASE.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            quantity = int(quantity)
-        except (TypeError, ValueError):
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be a valid number.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if quantity <= 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity must be greater than zero.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        component = get_object_or_404(
-            Component,
-            pk=component_id,
-            company=request.user,
-        )
-
-        warehouse = get_object_or_404(
-            Warehouse,
-            pk=warehouse_id,
-            company=request.user,
-        )
-
-        stock = (
-            ComponentWarehouseStock.objects.select_for_update()
-            .filter(
-                component=component,
-                warehouse=warehouse,
-            )
-            .first()
-        )
-
-        if not stock:
-            if adjustment_type == "DECREASE":
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Component stock does not exist in the selected warehouse.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            stock = ComponentWarehouseStock.objects.create(
-                component=component,
-                warehouse=warehouse,
-                quantity=0,
-                reserved_quantity=0,
-            )
-
-        if adjustment_type == "DECREASE":
-
-            if stock.available_quantity < quantity:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Insufficient available stock for adjustment.",
-                        "available_quantity": stock.available_quantity,
-                        "requested_quantity": quantity,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            stock.quantity -= quantity
-
-        else:
-
-            stock.quantity += quantity
-
-        stock.save(
-            update_fields=[
-                "quantity",
-                "updated_at",
-            ]
-        )
-
-        if not transaction_date:
-            transaction_date = timezone.now()
-
-        movement = ComponentStockMovement.objects.create(
-            company=request.user,
-            component=component,
-            movement_type=ComponentStockMovement.MovementType.ADJUSTMENT,
-            to_warehouse=warehouse if adjustment_type == "INCREASE" else None,
-            from_warehouse=warehouse if adjustment_type == "DECREASE" else None,
-            quantity=quantity,
-            unit=unit or component.unit_of_measure,
-            transaction_date=transaction_date,
-            remarks=remarks,
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Component stock adjusted successfully.",
-                "data": {
-                    "movement_id": movement.id,
-                    "component": component.id,
-                    "component_name": component.component_name,
-                    "component_code": component.component_code,
-                    "warehouse": warehouse.id,
-                    "warehouse_name": warehouse.name,
-                    "adjustment_type": adjustment_type,
-                    "quantity": quantity,
-                    "current_quantity": stock.quantity,
-                    "available_quantity": stock.available_quantity,
-                    "unit": movement.unit,
-                    "batch_number": movement.batch_number,
-                    "reference_number": movement.reference_number,
-                    "transaction_date": movement.transaction_date,
-                },
-            },
-            status=status.HTTP_201_CREATED,
         )
 
 
@@ -1928,11 +1538,8 @@ class ComponentExportView(APIView):
             "model_number",
             "description",
             "target_spec_rating",
-            "unit_of_measure",
             "responsible_engineer",
-            "priority",
             "status",
-            "target_completion",
             "is_active",
             "created_at",
             "updated_at",
@@ -1954,11 +1561,8 @@ class ComponentExportView(APIView):
                     component.model_number,
                     component.description,
                     component.target_spec_rating,
-                    component.unit_of_measure,
                     component.responsible_engineer,
-                    component.priority,
                     component.status,
-                    component.target_completion,
                     component.is_active,
                     component.created_at,
                     component.updated_at,
@@ -2040,7 +1644,6 @@ class ComponentExportView(APIView):
             "to_warehouse_id",
             "to_warehouse_name",
             "quantity",
-            "unit",
             "batch_number",
             "reference_number",
             "transaction_date",
@@ -2064,7 +1667,6 @@ class ComponentExportView(APIView):
                     movement.to_warehouse_id,
                     movement.to_warehouse.name if movement.to_warehouse else "",
                     movement.quantity,
-                    movement.unit,
                     movement.batch_number,
                     movement.reference_number,
                     movement.transaction_date,
@@ -2258,19 +1860,8 @@ class ComponentImportView(APIView):
                 component.model_number = data.get("model_number")
                 component.description = data.get("description")
                 component.target_spec_rating = data.get("target_spec_rating")
-                component.unit_of_measure = (
-                    data.get("unit_of_measure") or Component.UnitOfMeasure.PCS
-                )
                 component.responsible_engineer = data.get("responsible_engineer")
-                component.priority = data.get("priority") or Component.Priority.MEDIUM
                 component.status = data.get("status") or Component.Status.ACTIVE
-
-                target_completion = data.get("target_completion")
-
-                if target_completion:
-                    component.target_completion = target_completion
-                else:
-                    component.target_completion = None
 
                 is_active = data.get("is_active")
 
@@ -2521,7 +2112,6 @@ class ComponentImportView(APIView):
                     "from_warehouse": from_warehouse,
                     "to_warehouse": to_warehouse,
                     "quantity": int(quantity),
-                    "unit": data.get("unit") or component.unit_of_measure,
                     "transaction_date": (
                         data.get("transaction_date") or timezone.now()
                     ),

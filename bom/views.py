@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 
-from rest_framework import status
+from rest_framework import request, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -26,6 +26,7 @@ class ProductBOMCreateView(APIView):
         product_id = request.data.get("product")
         component_id = request.data.get("component")
         component_quantity = request.data.get("component_quantity")
+        component_unit = request.data.get("component_unit", "PCS")
         raw_material_id = request.data.get("raw_material")
         raw_material_quantity = request.data.get("raw_material_quantity")
         bom_name = request.data.get("bom_name")
@@ -159,8 +160,6 @@ class ProductBOMCreateView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        component_unit = component.unit_of_measure
 
         raw_material_stock = (
             RawMaterialWarehouseStock.objects.filter(

@@ -116,7 +116,6 @@ class WarehouseAdmin(admin.ModelAdmin):
     autocomplete_fields = (
         "company",
         "warehouse_type",
-        "parent_warehouse",
     )
 
 

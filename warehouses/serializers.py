@@ -65,10 +65,6 @@ class WarehouseSerializer(serializers.ModelSerializer):
         source="warehouse_type.name", read_only=True
     )
 
-    parent_warehouse_name = serializers.CharField(
-        source="parent_warehouse.name", read_only=True
-    )
-
     class Meta:
         model = Warehouse
         fields = [
@@ -80,8 +76,6 @@ class WarehouseSerializer(serializers.ModelSerializer):
             "name",
             "code",
             "status",
-            "parent_warehouse",
-            "parent_warehouse_name",
             "business_unit",
             "address",
             "city",
@@ -126,7 +120,6 @@ class WarehouseSerializer(serializers.ModelSerializer):
             "company_name",
             "warehouse_type_name",
             "code",
-            "parent_warehouse_name",
             "created_at",
             "updated_at",
         ]
@@ -138,10 +131,6 @@ class WarehouseSerializer(serializers.ModelSerializer):
             "warehouse_type", getattr(self.instance, "warehouse_type", None)
         )
 
-        parent_warehouse = attrs.get(
-            "parent_warehouse", getattr(self.instance, "parent_warehouse", None)
-        )
-
         name = attrs.get("name", getattr(self.instance, "name", None))
 
         if warehouse_type and company:
@@ -150,20 +139,6 @@ class WarehouseSerializer(serializers.ModelSerializer):
                     {
                         "warehouse_type": "Warehouse type must belong to the selected company."
                     }
-                )
-
-        if parent_warehouse and company:
-            if parent_warehouse.company_id != company.id:
-                raise serializers.ValidationError(
-                    {
-                        "parent_warehouse": "Parent warehouse must belong to the selected company."
-                    }
-                )
-
-        if parent_warehouse and self.instance:
-            if parent_warehouse.id == self.instance.id:
-                raise serializers.ValidationError(
-                    {"parent_warehouse": "A warehouse cannot be its own parent."}
                 )
 
         if company and name:

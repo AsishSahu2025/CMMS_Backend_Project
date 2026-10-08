@@ -261,7 +261,6 @@ class WarehouseListCreateView(APIView):
             .select_related(
                 "company",
                 "warehouse_type",
-                "parent_warehouse",
             )
             .order_by("-created_at")
         )
@@ -359,7 +358,6 @@ class WarehouseDetailView(APIView):
             return Warehouse.objects.select_related(
                 "company",
                 "warehouse_type",
-                "parent_warehouse",
             ).get(
                 pk=pk,
                 company=request.user,
@@ -1891,7 +1889,6 @@ class WarehouseExportView(APIView):
         queryset = Warehouse.objects.filter(company=request.user).select_related(
             "company",
             "warehouse_type",
-            "parent_warehouse",
         )
 
         search = request.query_params.get("search")
@@ -1983,11 +1980,6 @@ class WarehouseExportView(APIView):
                     warehouse.name,
                     warehouse.code,
                     warehouse.get_status_display(),
-                    (
-                        warehouse.parent_warehouse.name
-                        if warehouse.parent_warehouse
-                        else ""
-                    ),
                     warehouse.business_unit,
                     warehouse.address,
                     warehouse.city,
@@ -2036,7 +2028,6 @@ class WarehouseExportView(APIView):
                     ),
                 ]
             )
-
         for column in worksheet.columns:
             max_length = 0
             column_letter = column[0].column_letter

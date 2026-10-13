@@ -38,7 +38,7 @@ class WarehouseTypeListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = WarehouseType.objects.filter(company=request.user).order_by("name")
+        queryset = WarehouseType.objects.filter(company=request.user,  is_active=True,).order_by("name")
 
         search = request.query_params.get("search")
 
@@ -257,11 +257,11 @@ class WarehouseListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            Warehouse.objects.filter(company=request.user)
-            .select_related(
-                "company",
-                "warehouse_type",
+            Warehouse.objects.filter(
+                company=request.user,
+                is_active=True,
             )
+            .select_related("company", "warehouse_type")
             .order_by("-created_at")
         )
 
@@ -508,7 +508,11 @@ class WarehouseDocumentListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            WarehouseDocument.objects.filter(warehouse__company=request.user)
+            WarehouseDocument.objects.filter(
+                warehouse__company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
+            )
             .select_related("warehouse")
             .order_by("-created_at")
         )
@@ -554,6 +558,7 @@ class WarehouseDocumentListCreateView(APIView):
             warehouse = Warehouse.objects.get(
                 id=warehouse_id,
                 company=request.user,
+                is_active=True,
             )
         except Warehouse.DoesNotExist:
             return Response(
@@ -759,7 +764,11 @@ class WarehouseDepartmentListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            WarehouseDepartment.objects.filter(warehouse__company=request.user)
+            WarehouseDepartment.objects.filter(
+                warehouse__company=request.user,
+                warehouse__is_active=True,
+                is_active=True,
+            )
             .select_related("warehouse")
             .order_by("name")
         )
@@ -814,6 +823,7 @@ class WarehouseDepartmentListCreateView(APIView):
             warehouse = Warehouse.objects.get(
                 id=warehouse_id,
                 company=request.user,
+                is_active=True,
             )
         except Warehouse.DoesNotExist:
             return Response(
@@ -1015,6 +1025,7 @@ class WarehouseDepartmentListView(APIView):
             warehouse = Warehouse.objects.get(
                 id=warehouse_id,
                 company=request.user,
+                is_active=True,
             )
         except Warehouse.DoesNotExist:
             return Response(
@@ -1026,7 +1037,8 @@ class WarehouseDepartmentListView(APIView):
             )
 
         departments = WarehouseDepartment.objects.filter(
-            warehouse=warehouse
+            warehouse=warehouse,
+            is_active=True,
         ).order_by("-created_at")
 
         serializer = WarehouseDepartmentSerializer(
@@ -1060,12 +1072,12 @@ class RackListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            Rack.objects.filter(company=request.user)
-            .select_related(
-                "company",
-                "warehouse",
-                "department",
+            Rack.objects.filter(
+                company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
             )
+            .select_related("company", "warehouse", "department")
             .order_by("warehouse", "name")
         )
 
@@ -1124,6 +1136,7 @@ class RackListCreateView(APIView):
             warehouse = Warehouse.objects.get(
                 id=warehouse_id,
                 company=request.user,
+                is_active=True,
             )
         except Warehouse.DoesNotExist:
             return Response(
@@ -1340,12 +1353,12 @@ class ShelfListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            Shelf.objects.filter(company=request.user)
-            .select_related(
-                "company",
-                "rack",
-                "rack__warehouse",
+            Shelf.objects.filter(
+                company=request.user,
+                is_active=True,
+                rack__is_active=True,
             )
+            .select_related("company", "rack", "rack__warehouse")
             .order_by("rack", "name")
         )
 
@@ -1615,7 +1628,11 @@ class BinListCreateView(APIView):
 
     def get(self, request):
         queryset = (
-            Bin.objects.filter(company=request.user)
+            Bin.objects.filter(
+                company=request.user,
+                is_active=True,
+                shelf__is_active=True,
+            )
             .select_related(
                 "company",
                 "shelf",

@@ -60,10 +60,7 @@ class WarehouseTypeSerializer(serializers.ModelSerializer):
 class WarehouseSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-
-    warehouse_type_name = serializers.CharField(
-        source="warehouse_type.name", read_only=True
-    )
+    warehouse_type_name = serializers.CharField(source="warehouse_type.name", read_only=True)
 
     class Meta:
         model = Warehouse
@@ -186,10 +183,7 @@ class WarehouseSerializer(serializers.ModelSerializer):
 class WarehouseDocumentSerializer(serializers.ModelSerializer):
 
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-
-    document_type_display = serializers.CharField(
-        source="get_document_type_display", read_only=True
-    )
+    document_type_display = serializers.CharField(source="get_document_type_display", read_only=True)
 
     class Meta:
         model = WarehouseDocument
@@ -239,7 +233,6 @@ class WarehouseDocumentSerializer(serializers.ModelSerializer):
 class WarehouseDepartmentSerializer(serializers.ModelSerializer):
 
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-
     class Meta:
         model = WarehouseDepartment
         fields = [
@@ -289,9 +282,7 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
 class RackSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-
     department_name = serializers.CharField(source="department.name", read_only=True)
 
     class Meta:
@@ -325,9 +316,7 @@ class RackSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         company = attrs.get("company", getattr(self.instance, "company", None))
-
         warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
-
         department = attrs.get("department", getattr(self.instance, "department", None))
 
         if warehouse and company:
@@ -351,11 +340,8 @@ class RackSerializer(serializers.ModelSerializer):
 class ShelfSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-
     rack_name = serializers.CharField(source="rack.name", read_only=True)
-
     rack_code = serializers.CharField(source="rack.code", read_only=True)
-
     warehouse_name = serializers.CharField(source="rack.warehouse.name", read_only=True)
 
     class Meta:
@@ -408,18 +394,11 @@ class ShelfSerializer(serializers.ModelSerializer):
 class BinSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-
     shelf_name = serializers.CharField(source="shelf.name", read_only=True)
-
     shelf_code = serializers.CharField(source="shelf.code", read_only=True)
-
     rack_name = serializers.CharField(source="shelf.rack.name", read_only=True)
-
     rack_code = serializers.CharField(source="shelf.rack.code", read_only=True)
-
-    warehouse_name = serializers.CharField(
-        source="shelf.rack.warehouse.name", read_only=True
-    )
+    warehouse_name = serializers.CharField(source="shelf.rack.warehouse.name", read_only=True)
 
     class Meta:
         model = Bin

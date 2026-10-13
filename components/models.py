@@ -288,7 +288,62 @@ class ComponentWarehouseStock(models.Model):
         self.full_clean()
         super().save(*args, **kwargs)
 
+class ComponentSerial(models.Model):
+    class Status(models.TextChoices):
+        AVAILABLE = "AVAILABLE", "Available"
+        RESERVED  = "RESERVED",  "Reserved"
+        ISSUED    = "ISSUED",    "Issued"
+        DAMAGED   = "DAMAGED",   "Damaged"
+        SCRAPPED  = "SCRAPPED",  "Scrapped"
 
+    company = models.ForeignKey(
+        Company, on_delete=models.CASCADE, related_name="component_serials"
+    )
+    component = models.ForeignKey(
+        Component, on_delete=models.CASCADE, related_name="serials"
+    )
+    warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.CASCADE, related_name="component_serials"
+    )
+    department = models.ForeignKey(
+        WarehouseDepartment, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="component_serials"
+    )
+    rack = models.ForeignKey(
+        Rack, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="component_serials"
+    )
+    shelf = models.ForeignKey(
+        Shelf, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="component_serials"
+    )
+    stock_movement = models.ForeignKey("ComponentStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="serials")
+    serial_number = models.CharField(max_length=100)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.AVAILABLE)
+    batch_number = models.CharField(max_length=100, blank=True, null=True)
+    received_date = models.DateTimeField(default=timezone.now)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "component_serials"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "serial_number"],
+                name="unique_component_serial_per_company"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["component"]),
+            models.Index(fields=["warehouse"]),
+            models.Index(fields=["serial_number"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["is_active"]),
+        ]
+
+    def __str__(self):
+        return f"{self.component.component_code} - {self.serial_number}"
 # ===================================================
 #                 Component Stock Movement
 # ===================================================

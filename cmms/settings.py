@@ -1,7 +1,7 @@
 from pathlib import Path
 import os
 from datetime import timedelta
-from decouple import config
+from decouple import config, Csv
 
 # ================= BASE DIR =================
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,7 +12,18 @@ SECRET_KEY = config('SECRET_KEY', default='django-insecure-dev-key')
 
 DEBUG = config('DEBUG', default=True, cast=bool)
 
-ALLOWED_HOSTS = ["*",]
+# Dev default: local only. Production value comes from the server .env
+# e.g. ALLOWED_HOSTS=cmmsbg.bc-pl.com
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv(),)
+
+# e.g. CSRF_TRUSTED_ORIGINS=http://cmmsbg.bc-pl.com,http://cmms.bc-pl.com
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
+
+
+# ================= PROXY (nginx) =================
+USE_X_FORWARDED_HOST = True
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 
 # ================= APPLICATION DEFINITION =================
 INSTALLED_APPS = [
@@ -26,7 +37,7 @@ INSTALLED_APPS = [
     # Third-party apps
     'rest_framework',
     'corsheaders',
-    "django_filters",
+    'django_filters',
 
     # Local apps
     'organizations',
@@ -80,56 +91,53 @@ WSGI_APPLICATION = 'cmms.wsgi.application'
 
 # ================= DATABASE =================
 DATABASES = {
-     "default": {
-         "ENGINE": "django.db.backends.postgresql",
-         "NAME": config('DB_NAME', default='cmms_db'),
-         "USER": config('DB_USER', default='postgres'),
-         "PASSWORD": config('DB_PASSWORD', default='postgres123'),
-         "HOST": config('DB_HOST', default='localhost'),
-         "PORT": config('DB_PORT', default='5432'),
-     }
- }
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": config('DB_NAME', default='cmms_db'),
+        "USER": config('DB_USER', default='postgres'),
+        "PASSWORD": config('DB_PASSWORD', default='postgres123'),
+        "HOST": config('DB_HOST', default='localhost'),
+        "PORT": config('DB_PORT', default='5432'),
+    }
+}
 
 
 # ================= PASSWORD VALIDATION =================
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
-    },
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
 
 # ================= INTERNATIONALIZATION =================
 LANGUAGE_CODE = 'en-us'
-
 TIME_ZONE = 'Asia/Kolkata'
-
 USE_I18N = True
 USE_TZ = True
 
 
-# ================= STATIC FILES =================
-STATIC_URL = 'static/'
+# ================= STATIC & MEDIA FILES =================
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 
-# ================= CORS =================#
-CORS_ALLOW_ALL_ORIGINS = True
+# ================= CORS =================
+# Dev: allow all (follows DEBUG). Prod: set CORS_ALLOW_ALL_ORIGINS=False in .env
+CORS_ALLOW_ALL_ORIGINS = config('CORS_ALLOW_ALL_ORIGINS', default=DEBUG, cast=bool)
+
+# e.g. CORS_ALLOWED_ORIGINS=http://cmms.bc-pl.com
+CORS_ALLOWED_ORIGINS = config('CORS_ALLOWED_ORIGINS', default='', cast=Csv())
 
 
 # ================= REST FRAMEWORK =================
-
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'organizations.authentication.CustomJWTAuthentication',
+       'organizations.authentication.CustomJWTAuthentication',
     ),
 
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
@@ -142,8 +150,8 @@ REST_FRAMEWORK = {
     ],
 }
 
-#--------------------- JWT SETTINGS ----------------------
 
+# ================= JWT SETTINGS =================
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=5),

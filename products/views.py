@@ -1,7 +1,5 @@
 import csv
 
-from django.core.serializers import python
-from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -944,6 +942,8 @@ class ProductComponentListCreateView(APIView):
         components = (
             ProductComponent.objects.filter(
                 product=product,
+                product__is_active=True,
+                component__is_active=True,
                 is_active=True,
             )
             .select_related(
@@ -984,6 +984,7 @@ class ProductComponentListCreateView(APIView):
 
         if serializer.is_valid():
             product = serializer.validated_data["product"]
+            component = serializer.validated_data["component"]
 
             if product.company_id != request.user.id:
                 return Response(
@@ -994,8 +995,6 @@ class ProductComponentListCreateView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
-            component = serializer.validated_data["component"]
-
             if component.company_id != request.user.id:
                 return Response(
                     {
@@ -1005,7 +1004,26 @@ class ProductComponentListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate component validation
+            # Active checks first
+            if not product.is_active:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive product.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not component.is_active:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive component.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Duplicate check
             if ProductComponent.objects.filter(
                 product=product,
                 component=component,
@@ -1019,9 +1037,7 @@ class ProductComponentListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Component quantity validation
             quantity = serializer.validated_data.get("quantity")
-
             if quantity is not None and quantity <= 0:
                 return Response(
                     {
@@ -1277,12 +1293,10 @@ class ProductRawMaterialListCreateView(APIView):
             ProductRawMaterial.objects.filter(
                 product__company=request.user,
                 product__is_active=True,
+                raw_material__is_active=True,
                 is_active=True,
             )
-            .select_related(
-                "product",
-                "raw_material",
-            )
+            .select_related("product", "raw_material")
             .order_by("-created_at")
         )
 
@@ -1364,7 +1378,26 @@ class ProductRawMaterialListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate raw material validation
+            # Active checks first
+            if not product.is_active:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive product.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not raw_material.is_active:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive raw material.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Duplicate check
             if ProductRawMaterial.objects.filter(
                 product=product,
                 raw_material=raw_material,
@@ -1378,9 +1411,7 @@ class ProductRawMaterialListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Quantity validation
             quantity = serializer.validated_data.get("quantity")
-
             if quantity is not None and quantity <= 0:
                 return Response(
                     {
@@ -1635,6 +1666,16 @@ class ProductWarehouseStockListCreateView(APIView):
                 product__company=request.user,
                 product__is_active=True,
                 is_active=True,
+                warehouse__is_active=True,
+            )
+            .filter(
+                Q(department__isnull=True) | Q(department__is_active=True)
+            )
+            .filter(
+                Q(rack__isnull=True) | Q(rack__is_active=True)
+            )
+            .filter(
+                Q(shelf__isnull=True) | Q(shelf__is_active=True)
             )
             .select_related(
                 "product",
@@ -1672,11 +1713,12 @@ class ProductWarehouseStockListCreateView(APIView):
             if not Warehouse.objects.filter(
                 id=warehouse,
                 company=request.user,
+                is_active=True,
             ).exists():
                 return Response(
                     {
                         "success": False,
-                        "message": "Invalid warehouse.",
+                        "message": "Invalid or inactive warehouse.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1687,11 +1729,12 @@ class ProductWarehouseStockListCreateView(APIView):
             if not WarehouseDepartment.objects.filter(
                 id=department,
                 company=request.user,
+                is_active=True,
             ).exists():
                 return Response(
                     {
                         "success": False,
-                        "message": "Invalid department.",
+                        "message": "Invalid or inactive department.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1702,11 +1745,12 @@ class ProductWarehouseStockListCreateView(APIView):
             if not Rack.objects.filter(
                 id=rack,
                 company=request.user,
+                is_active=True,
             ).exists():
                 return Response(
                     {
                         "success": False,
-                        "message": "Invalid rack.",
+                        "message": "Invalid or inactive rack.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1717,11 +1761,12 @@ class ProductWarehouseStockListCreateView(APIView):
             if not Shelf.objects.filter(
                 id=shelf,
                 company=request.user,
+                is_active=True,
             ).exists():
                 return Response(
                     {
                         "success": False,
-                        "message": "Invalid shelf.",
+                        "message": "Invalid or inactive shelf.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1743,18 +1788,13 @@ class ProductWarehouseStockListCreateView(APIView):
         )
 
     def post(self, request):
-        serializer = ProductWarehouseStockSerializer(
-            data=request.data
-        )
+        serializer = ProductWarehouseStockSerializer(data=request.data)
 
         if serializer.is_valid():
             product = serializer.validated_data["product"]
             warehouse = serializer.validated_data["warehouse"]
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1763,11 +1803,11 @@ class ProductWarehouseStockListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if warehouse.company_id != request.user.id:
+            if warehouse.company_id != request.user.id or not warehouse.is_active:
                 return Response(
                     {
                         "success": False,
-                        "message": "Warehouse does not belong to your company.",
+                        "message": "Invalid or inactive warehouse.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1786,9 +1826,7 @@ class ProductWarehouseStockListCreateView(APIView):
                 )
 
             quantity = serializer.validated_data.get("quantity")
-            reserved_quantity = serializer.validated_data.get(
-                "reserved_quantity"
-            )
+            reserved_quantity = serializer.validated_data.get("reserved_quantity")
 
             if quantity is not None and quantity < 0:
                 return Response(
@@ -1810,9 +1848,7 @@ class ProductWarehouseStockListCreateView(APIView):
 
             final_quantity = quantity if quantity is not None else 0
             final_reserved_quantity = (
-                reserved_quantity
-                if reserved_quantity is not None
-                else 0
+                reserved_quantity if reserved_quantity is not None else 0
             )
 
             if final_reserved_quantity > final_quantity:
@@ -1883,30 +1919,35 @@ class ProductWarehouseStockDetailView(APIView):
             product = serializer.validated_data["product"]
             warehouse = serializer.validated_data["warehouse"]
 
-            if product.company_id != request.user.id:
+            if (
+                product.company_id != request.user.id
+                or not product.is_active
+            ):
                 return Response(
                     {
                         "success": False,
-                        "message": "Product does not belong to your company.",
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            if warehouse.company_id != request.user.id:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Warehouse does not belong to your company.",
+                        "message": "Invalid or inactive product.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate product and warehouse validation
+            if (
+                warehouse.company_id != request.user.id
+                or not warehouse.is_active
+            ):
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive warehouse.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             if (
                 ProductWarehouseStock.objects.filter(
                     product=product,
                     warehouse=warehouse,
-                is_active=True,
+                    is_active=True,
                 )
                 .exclude(id=stock.id)
                 .exists()
@@ -1919,8 +1960,8 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Quantity validation
             quantity = serializer.validated_data.get("quantity")
+            reserved_quantity = serializer.validated_data.get("reserved_quantity")
 
             if quantity is not None and quantity < 0:
                 return Response(
@@ -1931,9 +1972,6 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Reserved quantity validation
-            reserved_quantity = serializer.validated_data.get("reserved_quantity")
-
             if reserved_quantity is not None and reserved_quantity < 0:
                 return Response(
                     {
@@ -1943,11 +1981,12 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if (
-                quantity is not None
-                and reserved_quantity is not None
-                and reserved_quantity > quantity
-            ):
+            final_quantity = quantity if quantity is not None else 0
+            final_reserved_quantity = (
+                reserved_quantity if reserved_quantity is not None else 0
+            )
+
+            if final_reserved_quantity > final_quantity:
                 return Response(
                     {
                         "success": False,
@@ -1987,25 +2026,30 @@ class ProductWarehouseStockDetailView(APIView):
             product = serializer.validated_data.get("product", stock.product)
             warehouse = serializer.validated_data.get("warehouse", stock.warehouse)
 
-            if product.company_id != request.user.id:
+            if (
+                product.company_id != request.user.id
+                or not product.is_active
+            ):
                 return Response(
                     {
                         "success": False,
-                        "message": "Product does not belong to your company.",
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            if warehouse.company_id != request.user.id:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Warehouse does not belong to your company.",
+                        "message": "Invalid or inactive product.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate product and warehouse validation
+            if (
+                warehouse.company_id != request.user.id
+                or not warehouse.is_active
+            ):
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid or inactive warehouse.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             if (
                 ProductWarehouseStock.objects.filter(
                     product=product,
@@ -2023,8 +2067,8 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Quantity validation
             quantity = serializer.validated_data.get("quantity")
+            reserved_quantity = serializer.validated_data.get("reserved_quantity")
 
             if quantity is not None and quantity < 0:
                 return Response(
@@ -2035,9 +2079,6 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Reserved quantity validation
-            reserved_quantity = serializer.validated_data.get("reserved_quantity")
-
             if reserved_quantity is not None and reserved_quantity < 0:
                 return Response(
                     {
@@ -2047,10 +2088,7 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Use existing quantity when quantity is not being updated
             final_quantity = quantity if quantity is not None else stock.quantity
-
-            # Use existing reserved quantity when not being updated
             final_reserved_quantity = (
                 reserved_quantity
                 if reserved_quantity is not None
@@ -2127,9 +2165,30 @@ class ProductStockMovementListView(APIView):
         movement_type = request.query_params.get("movement_type")
 
         if product:
+            if not Product.objects.filter(
+                id=product,
+                company=request.user,
+                is_active=True,
+            ).exists():
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid product.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             movements = movements.filter(product_id=product)
 
         if movement_type:
+            valid_types = [c[0] for c in ProductStockMovement.MOVEMENT_TYPE_CHOICES]
+            if movement_type not in valid_types:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid movement_type value.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             movements = movements.filter(movement_type=movement_type)
 
         serializer = ProductStockMovementSerializer(
@@ -2169,9 +2228,30 @@ class ProductDocumentListCreateView(APIView):
         document_type = request.query_params.get("document_type")
 
         if product:
+            if not Product.objects.filter(
+                id=product,
+                company=request.user,
+                is_active=True,
+            ).exists():
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid product.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             documents = documents.filter(product_id=product)
 
         if document_type:
+            valid_types = [c[0] for c in ProductDocument.DOCUMENT_TYPE_CHOICES]
+            if document_type not in valid_types:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid document_type value.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             documents = documents.filter(document_type=document_type)
 
         serializer = ProductDocumentSerializer(
@@ -2197,13 +2277,13 @@ class ProductDocumentListCreateView(APIView):
         if serializer.is_valid():
             product = serializer.validated_data["product"]
 
-            if product.company_id != request.user.id:
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
-                        "message": "Product does not belong to your company.",
+                        "message": "Invalid or inactive product.",
                     },
-                    status=status.HTTP_403_FORBIDDEN,
+                    status=status.HTTP_400_BAD_REQUEST, 
                 )
 
             document = serializer.save()

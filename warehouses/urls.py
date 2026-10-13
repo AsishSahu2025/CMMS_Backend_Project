@@ -15,8 +15,6 @@ from .views import (
     RackDetailView,
     ShelfListCreateView,
     ShelfDetailView,
-    BinListCreateView,
-    BinDetailView,
 )
 
 
@@ -59,9 +57,4 @@ urlpatterns = [
     path("shelf/", ShelfListCreateView.as_view(), name="shelf-list"),
     path("shelf/<int:pk>/", ShelfDetailView.as_view(), name="shelf-detail"),
 
-    # =======================================================
-    #                            BINS
-    # =======================================================
-    path("bin/", BinListCreateView.as_view(), name="bin-list"),
-    path("bin/<int:pk>/", BinDetailView.as_view(), name="bin-detail"),
 ]

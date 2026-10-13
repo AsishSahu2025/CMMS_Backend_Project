@@ -16,7 +16,6 @@ from .models import (
     WarehouseDepartment,
     Rack,
     Shelf,
-    Bin,
 )
 
 from .serializers import (
@@ -26,7 +25,6 @@ from .serializers import (
     WarehouseDepartmentSerializer,
     RackSerializer,
     ShelfSerializer,
-    BinSerializer,
 )
 
 
@@ -38,7 +36,10 @@ class WarehouseTypeListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = WarehouseType.objects.filter(company=request.user,  is_active=True,).order_by("name")
+        queryset = WarehouseType.objects.filter(
+            company=request.user,
+            is_active=True,
+        ).order_by("name")
 
         search = request.query_params.get("search")
 
@@ -46,11 +47,6 @@ class WarehouseTypeListCreateView(APIView):
             queryset = queryset.filter(
                 Q(name__icontains=search) | Q(description__icontains=search)
             )
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
 
         serializer = WarehouseTypeSerializer(
             queryset,
@@ -74,7 +70,7 @@ class WarehouseTypeListCreateView(APIView):
         )
 
         if serializer.is_valid():
-            warehouse_type = serializer.save(company=request.user)
+            warehouse_type = serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -110,6 +106,7 @@ class WarehouseTypeDetailView(APIView):
             return WarehouseType.objects.get(
                 pk=pk,
                 company=request.user,
+                is_active=True,
             )
         except WarehouseType.DoesNotExist:
             return None
@@ -159,7 +156,7 @@ class WarehouseTypeDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -199,7 +196,7 @@ class WarehouseTypeDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -231,7 +228,8 @@ class WarehouseTypeDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        warehouse_type.delete()
+        warehouse_type.is_active = False
+        warehouse_type.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -289,11 +287,6 @@ class WarehouseListCreateView(APIView):
         if warehouse_status:
             queryset = queryset.filter(status=warehouse_status)
 
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
-
         serializer = WarehouseSerializer(
             queryset,
             many=True,
@@ -316,7 +309,7 @@ class WarehouseListCreateView(APIView):
         )
 
         if serializer.is_valid():
-            warehouse = serializer.save(company=request.user)
+            warehouse = serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -361,6 +354,7 @@ class WarehouseDetailView(APIView):
             ).get(
                 pk=pk,
                 company=request.user,
+                is_active=True,
             )
         except Warehouse.DoesNotExist:
             return None
@@ -410,7 +404,7 @@ class WarehouseDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -450,7 +444,7 @@ class WarehouseDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -482,7 +476,8 @@ class WarehouseDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        warehouse.delete()
+        warehouse.is_active = False
+        warehouse.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -614,9 +609,13 @@ class WarehouseDocumentDetailView(APIView):
 
     def get_object(self, request, pk):
         try:
-            return WarehouseDocument.objects.select_related("warehouse").get(
+            return WarehouseDocument.objects.select_related(
+                "warehouse"
+            ).get(
                 pk=pk,
                 warehouse__company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
             )
         except WarehouseDocument.DoesNotExist:
             return None
@@ -738,7 +737,8 @@ class WarehouseDocumentDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        document.delete()
+        document.is_active = False
+        document.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -786,11 +786,6 @@ class WarehouseDepartmentListCreateView(APIView):
                 | Q(code__icontains=search)
                 | Q(description__icontains=search)
             )
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
 
         serializer = WarehouseDepartmentSerializer(
             queryset,
@@ -879,9 +874,13 @@ class WarehouseDepartmentDetailView(APIView):
 
     def get_object(self, request, pk):
         try:
-            return WarehouseDepartment.objects.select_related("warehouse").get(
+            return WarehouseDepartment.objects.select_related(
+                "warehouse"
+            ).get(
                 pk=pk,
                 warehouse__company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
             )
         except WarehouseDepartment.DoesNotExist:
             return None
@@ -1003,7 +1002,8 @@ class WarehouseDepartmentDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        department.delete()
+        department.is_active = False
+        department.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -1012,6 +1012,7 @@ class WarehouseDepartmentDetailView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 # =========================================================
 #         WAREHOUSE DEPARTMENT LIST BY WAREHOUSE
@@ -1100,11 +1101,6 @@ class RackListCreateView(APIView):
                 | Q(description__icontains=search)
             )
 
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
-
         serializer = RackSerializer(
             queryset,
             many=True,
@@ -1148,8 +1144,7 @@ class RackListCreateView(APIView):
             )
 
         data = request.data.copy()
-
-        data["company"] = request.user.id
+        data["company"] = request.user.company.id
 
         serializer = RackSerializer(
             data=data,
@@ -1206,6 +1201,8 @@ class RackDetailView(APIView):
             ).get(
                 pk=pk,
                 company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
             )
         except Rack.DoesNotExist:
             return None
@@ -1255,7 +1252,7 @@ class RackDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -1295,7 +1292,7 @@ class RackDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -1327,7 +1324,8 @@ class RackDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        rack.delete()
+        rack.is_active = False
+        rack.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -1357,6 +1355,7 @@ class ShelfListCreateView(APIView):
                 company=request.user,
                 is_active=True,
                 rack__is_active=True,
+                rack__warehouse__is_active=True,
             )
             .select_related("company", "rack", "rack__warehouse")
             .order_by("rack", "name")
@@ -1375,11 +1374,6 @@ class ShelfListCreateView(APIView):
                 | Q(code__icontains=search)
                 | Q(description__icontains=search)
             )
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
 
         serializer = ShelfSerializer(
             queryset,
@@ -1412,6 +1406,8 @@ class ShelfListCreateView(APIView):
             rack = Rack.objects.get(
                 id=rack_id,
                 company=request.user,
+                is_active=True,
+                warehouse__is_active=True,
             )
         except Rack.DoesNotExist:
             return Response(
@@ -1423,8 +1419,7 @@ class ShelfListCreateView(APIView):
             )
 
         data = request.data.copy()
-
-        data["company"] = request.user.id
+        data["company"] = request.user.company.id
 
         serializer = ShelfSerializer(
             data=data,
@@ -1481,6 +1476,9 @@ class ShelfDetailView(APIView):
             ).get(
                 pk=pk,
                 company=request.user,
+                is_active=True,
+                rack__is_active=True,
+                rack__warehouse__is_active=True,
             )
         except Shelf.DoesNotExist:
             return None
@@ -1530,7 +1528,7 @@ class ShelfDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -1570,7 +1568,7 @@ class ShelfDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user)
+            serializer.save(company=request.user.company)
 
             return Response(
                 {
@@ -1602,7 +1600,8 @@ class ShelfDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        shelf.delete()
+        shelf.is_active = False
+        shelf.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -1614,296 +1613,17 @@ class ShelfDetailView(APIView):
 
 
 # ==========================================================
-#                      BIN LIST / CREATE
-# ==========================================================
-class BinListCreateView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    parser_classes = [
-        MultiPartParser,
-        FormParser,
-        JSONParser,
-    ]
-
-    def get(self, request):
-        queryset = (
-            Bin.objects.filter(
-                company=request.user,
-                is_active=True,
-                shelf__is_active=True,
-            )
-            .select_related(
-                "company",
-                "shelf",
-                "shelf__rack",
-                "shelf__rack__warehouse",
-            )
-            .order_by("shelf", "name")
-        )
-
-        shelf_id = request.query_params.get("shelf")
-
-        if shelf_id:
-            queryset = queryset.filter(shelf_id=shelf_id)
-
-        search = request.query_params.get("search")
-
-        if search:
-            queryset = queryset.filter(
-                Q(name__icontains=search)
-                | Q(code__icontains=search)
-                | Q(description__icontains=search)
-            )
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
-
-        serializer = BinSerializer(
-            queryset,
-            many=True,
-            context={"request": request},
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Bins retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    def post(self, request):
-        shelf_id = request.data.get("shelf")
-
-        if not shelf_id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Shelf is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            shelf = Shelf.objects.get(
-                id=shelf_id,
-                company=request.user,
-            )
-        except Shelf.DoesNotExist:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Shelf not found.",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        data = request.data.copy()
-
-        data["company"] = request.user.id
-
-        serializer = BinSerializer(
-            data=data,
-            context={"request": request},
-        )
-
-        if serializer.is_valid():
-            bin_object = serializer.save(
-                company=request.user,
-                shelf=shelf,
-            )
-
-            return Response(
-                {
-                    "success": True,
-                    "message": "Bin created successfully.",
-                    "data": BinSerializer(
-                        bin_object,
-                        context={"request": request},
-                    ).data,
-                },
-                status=status.HTTP_201_CREATED,
-            )
-
-        return Response(
-            {
-                "success": False,
-                "message": "Bin creation failed.",
-                "errors": serializer.errors,
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-
-# ==========================================================
-#                       BIN DETAIL
-# ==========================================================
-class BinDetailView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    parser_classes = [
-        MultiPartParser,
-        FormParser,
-        JSONParser,
-    ]
-
-    def get_object(self, request, pk):
-        try:
-            return Bin.objects.select_related(
-                "company",
-                "shelf",
-                "shelf__rack",
-                "shelf__rack__warehouse",
-            ).get(
-                pk=pk,
-                company=request.user,
-            )
-        except Bin.DoesNotExist:
-            return None
-
-    def get(self, request, pk):
-        bin_object = self.get_object(request, pk)
-
-        if not bin_object:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Bin not found.",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        serializer = BinSerializer(
-            bin_object,
-            context={"request": request},
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Bin retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    def put(self, request, pk):
-        bin_object = self.get_object(request, pk)
-
-        if not bin_object:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Bin not found.",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        serializer = BinSerializer(
-            bin_object,
-            data=request.data,
-            context={"request": request},
-        )
-
-        if serializer.is_valid():
-            serializer.save(company=request.user)
-
-            return Response(
-                {
-                    "success": True,
-                    "message": "Bin updated successfully.",
-                    "data": serializer.data,
-                },
-                status=status.HTTP_200_OK,
-            )
-
-        return Response(
-            {
-                "success": False,
-                "message": "Bin update failed.",
-                "errors": serializer.errors,
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    def patch(self, request, pk):
-        bin_object = self.get_object(request, pk)
-
-        if not bin_object:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Bin not found.",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        serializer = BinSerializer(
-            bin_object,
-            data=request.data,
-            partial=True,
-            context={"request": request},
-        )
-
-        if serializer.is_valid():
-            serializer.save(company=request.user)
-
-            return Response(
-                {
-                    "success": True,
-                    "message": "Bin updated successfully.",
-                    "data": serializer.data,
-                },
-                status=status.HTTP_200_OK,
-            )
-
-        return Response(
-            {
-                "success": False,
-                "message": "Bin update failed.",
-                "errors": serializer.errors,
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-
-    def delete(self, request, pk):
-        bin_object = self.get_object(request, pk)
-
-        if not bin_object:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Bin not found.",
-                },
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        bin_object.delete()
-
-        return Response(
-            {
-                "success": True,
-                "message": "Bin deleted successfully.",
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-# ==========================================================
 #                 WAREHOUSE EXPORT
 # ==========================================================
-
-
 class WarehouseExportView(APIView):
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = Warehouse.objects.filter(company=request.user).select_related(
+        queryset = Warehouse.objects.filter(
+            company=request.user,
+            is_active=True,
+        ).select_related(
             "company",
             "warehouse_type",
         )
@@ -1911,7 +1631,6 @@ class WarehouseExportView(APIView):
         search = request.query_params.get("search")
         warehouse_type = request.query_params.get("warehouse_type")
         warehouse_status = request.query_params.get("status")
-        is_active = request.query_params.get("is_active")
 
         if search:
             queryset = queryset.filter(
@@ -1931,9 +1650,6 @@ class WarehouseExportView(APIView):
         if warehouse_status:
             queryset = queryset.filter(status=warehouse_status)
 
-        if is_active is not None:
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
-
         workbook = Workbook()
         worksheet = workbook.active
         worksheet.title = "Warehouses"
@@ -1945,7 +1661,6 @@ class WarehouseExportView(APIView):
             "Warehouse Name",
             "Warehouse Code",
             "Status",
-            "Parent Warehouse",
             "Business Unit",
             "Address",
             "City",
@@ -2045,6 +1760,7 @@ class WarehouseExportView(APIView):
                     ),
                 ]
             )
+
         for column in worksheet.columns:
             max_length = 0
             column_letter = column[0].column_letter

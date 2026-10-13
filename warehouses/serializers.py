@@ -6,7 +6,6 @@ from .models import (
     WarehouseDepartment,
     Rack,
     Shelf,
-    Bin,
 )
 
 
@@ -31,6 +30,7 @@ class WarehouseTypeSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "company",
             "company_name",
             "created_at",
             "updated_at",
@@ -41,8 +41,11 @@ class WarehouseTypeSerializer(serializers.ModelSerializer):
         name = attrs.get("name", getattr(self.instance, "name", None))
 
         if company and name:
-            queryset = WarehouseType.objects.filter(company=company, name=name)
-
+            queryset = WarehouseType.objects.filter(
+                company=company,
+                name__iexact=name.strip(),
+                is_active=True,
+            )
             if self.instance:
                 queryset = queryset.exclude(pk=self.instance.pk)
 
@@ -60,7 +63,9 @@ class WarehouseTypeSerializer(serializers.ModelSerializer):
 class WarehouseSerializer(serializers.ModelSerializer):
 
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-    warehouse_type_name = serializers.CharField(source="warehouse_type.name", read_only=True)
+    warehouse_type_name = serializers.CharField(
+        source="warehouse_type.name", read_only=True
+    )
 
     class Meta:
         model = Warehouse
@@ -114,6 +119,7 @@ class WarehouseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "company",
             "company_name",
             "warehouse_type_name",
             "code",
@@ -123,24 +129,27 @@ class WarehouseSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         company = attrs.get("company", getattr(self.instance, "company", None))
-
         warehouse_type = attrs.get(
             "warehouse_type", getattr(self.instance, "warehouse_type", None)
         )
-
         name = attrs.get("name", getattr(self.instance, "name", None))
 
-        if warehouse_type and company:
-            if warehouse_type.company_id != company.id:
+        if warehouse_type:
+            if not warehouse_type.is_active:
                 raise serializers.ValidationError(
-                    {
-                        "warehouse_type": "Warehouse type must belong to the selected company."
-                    }
+                    {"warehouse_type": "Cannot select an inactive warehouse type."}
+                )
+            if company and warehouse_type.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"warehouse_type": "Warehouse type must belong to your company."}
                 )
 
         if company and name:
-            queryset = Warehouse.objects.filter(company=company, name=name)
-
+            queryset = Warehouse.objects.filter(
+                company=company,
+                name__iexact=name.strip(),
+                is_active=True,
+            )
             if self.instance:
                 queryset = queryset.exclude(pk=self.instance.pk)
 
@@ -150,25 +159,25 @@ class WarehouseSerializer(serializers.ModelSerializer):
                 )
 
         current_utilization = attrs.get(
-            "current_utilization", getattr(self.instance, "current_utilization", 0)
+            "current_utilization",
+            getattr(self.instance, "current_utilization", 0),
         )
-
-        if current_utilization < 0:
-            raise serializers.ValidationError(
-                {"current_utilization": "Current utilization cannot be negative."}
-            )
-
-        if current_utilization > 100:
-            raise serializers.ValidationError(
-                {
-                    "current_utilization": "Current utilization cannot be greater than 100."
-                }
-            )
+        if current_utilization is not None:
+            if current_utilization < 0:
+                raise serializers.ValidationError(
+                    {"current_utilization": "Current utilization cannot be negative."}
+                )
+            if current_utilization > 100:
+                raise serializers.ValidationError(
+                    {
+                        "current_utilization": "Current utilization cannot be greater than 100."
+                    }
+                )
 
         geofence_radius = attrs.get(
-            "geofence_radius", getattr(self.instance, "geofence_radius", None)
+            "geofence_radius",
+            getattr(self.instance, "geofence_radius", None),
         )
-
         if geofence_radius is not None and geofence_radius < 0:
             raise serializers.ValidationError(
                 {"geofence_radius": "Geofence radius cannot be negative."}
@@ -183,7 +192,9 @@ class WarehouseSerializer(serializers.ModelSerializer):
 class WarehouseDocumentSerializer(serializers.ModelSerializer):
 
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-    document_type_display = serializers.CharField(source="get_document_type_display", read_only=True)
+    document_type_display = serializers.CharField(
+        source="get_document_type_display", read_only=True
+    )
 
     class Meta:
         model = WarehouseDocument
@@ -195,6 +206,7 @@ class WarehouseDocumentSerializer(serializers.ModelSerializer):
             "document_type_display",
             "document",
             "description",
+            "is_active",
             "created_at",
             "updated_at",
         ]
@@ -207,24 +219,27 @@ class WarehouseDocumentSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
+        warehouse = attrs.get(
+            "warehouse",
+            getattr(self.instance, "warehouse", None),
+        )
 
-        if warehouse and self.request_company:
-            if warehouse.company_id != self.request_company.id:
+        request = self.context.get("request")
+        company = None
+        if request and request.user and request.user.is_authenticated:
+            company = getattr(request.user, "company", None)
+
+        if warehouse:
+            if not warehouse.is_active:
+                raise serializers.ValidationError(
+                    {"warehouse": "Cannot select an inactive warehouse."}
+                )
+            if company and warehouse.company_id != company.id:
                 raise serializers.ValidationError(
                     {"warehouse": "Warehouse does not belong to your company."}
                 )
 
         return attrs
-
-    @property
-    def request_company(self):
-        request = self.context.get("request")
-
-        if request and request.user and request.user.is_authenticated:
-            return request.user
-
-        return None
 
 
 # ==========================================================
@@ -233,6 +248,7 @@ class WarehouseDocumentSerializer(serializers.ModelSerializer):
 class WarehouseDepartmentSerializer(serializers.ModelSerializer):
 
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+
     class Meta:
         model = WarehouseDepartment
         fields = [
@@ -256,15 +272,33 @@ class WarehouseDepartmentSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
-
+        warehouse = attrs.get(
+            "warehouse",
+            getattr(self.instance, "warehouse", None),
+        )
         name = attrs.get("name", getattr(self.instance, "name", None))
+
+        request = self.context.get("request")
+        company = None
+        if request and request.user and request.user.is_authenticated:
+            company = getattr(request.user, "company", None)
+
+        if warehouse:
+            if not warehouse.is_active:
+                raise serializers.ValidationError(
+                    {"warehouse": "Cannot select an inactive warehouse."}
+                )
+            if company and warehouse.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"warehouse": "Warehouse does not belong to your company."}
+                )
 
         if warehouse and name:
             queryset = WarehouseDepartment.objects.filter(
-                warehouse=warehouse, name=name
+                warehouse=warehouse,
+                name__iexact=name.strip(),
+                is_active=True,
             )
-
             if self.instance:
                 queryset = queryset.exclude(pk=self.instance.pk)
 
@@ -306,6 +340,7 @@ class RackSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "company",
             "company_name",
             "warehouse_name",
             "department_name",
@@ -319,14 +354,28 @@ class RackSerializer(serializers.ModelSerializer):
         warehouse = attrs.get("warehouse", getattr(self.instance, "warehouse", None))
         department = attrs.get("department", getattr(self.instance, "department", None))
 
-        if warehouse and company:
-            if warehouse.company_id != company.id:
+        request = self.context.get("request")
+        if request and request.user and request.user.is_authenticated:
+            user_company = getattr(request.user, "company", None)
+            if user_company:
+                company = user_company
+
+        if warehouse:
+            if not warehouse.is_active:
                 raise serializers.ValidationError(
-                    {"warehouse": "Warehouse must belong to the selected company."}
+                    {"warehouse": "Cannot select an inactive warehouse."}
+                )
+            if company and warehouse.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"warehouse": "Warehouse must belong to your company."}
                 )
 
-        if department and warehouse:
-            if department.warehouse_id != warehouse.id:
+        if department:
+            if not department.is_active:
+                raise serializers.ValidationError(
+                    {"department": "Cannot select an inactive department."}
+                )
+            if warehouse and department.warehouse_id != warehouse.id:
                 raise serializers.ValidationError(
                     {"department": "Department must belong to the selected warehouse."}
                 )
@@ -365,67 +414,8 @@ class ShelfSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
-            "company_name",
-            "rack_name",
-            "rack_code",
-            "warehouse_name",
-            "code",
-            "created_at",
-            "updated_at",
-        ]
-
-    def validate(self, attrs):
-        company = attrs.get("company", getattr(self.instance, "company", None))
-
-        rack = attrs.get("rack", getattr(self.instance, "rack", None))
-
-        if rack and company:
-            if rack.company_id != company.id:
-                raise serializers.ValidationError(
-                    {"rack": "Rack must belong to the selected company."}
-                )
-
-        return attrs
-
-
-# ==========================================================
-#                      BIN SERIALIZER
-# ==========================================================
-class BinSerializer(serializers.ModelSerializer):
-
-    company_name = serializers.CharField(source="company.company_name", read_only=True)
-    shelf_name = serializers.CharField(source="shelf.name", read_only=True)
-    shelf_code = serializers.CharField(source="shelf.code", read_only=True)
-    rack_name = serializers.CharField(source="shelf.rack.name", read_only=True)
-    rack_code = serializers.CharField(source="shelf.rack.code", read_only=True)
-    warehouse_name = serializers.CharField(source="shelf.rack.warehouse.name", read_only=True)
-
-    class Meta:
-        model = Bin
-        fields = [
-            "id",
             "company",
             "company_name",
-            "shelf",
-            "shelf_name",
-            "shelf_code",
-            "rack_name",
-            "rack_code",
-            "warehouse_name",
-            "name",
-            "code",
-            "description",
-            "photo",
-            "capacity",
-            "is_active",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = [
-            "id",
-            "company_name",
-            "shelf_name",
-            "shelf_code",
             "rack_name",
             "rack_code",
             "warehouse_name",
@@ -436,13 +426,26 @@ class BinSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         company = attrs.get("company", getattr(self.instance, "company", None))
+        rack = attrs.get("rack", getattr(self.instance, "rack", None))
 
-        shelf = attrs.get("shelf", getattr(self.instance, "shelf", None))
+        request = self.context.get("request")
+        if request and request.user and request.user.is_authenticated:
+            user_company = getattr(request.user, "company", None)
+            if user_company:
+                company = user_company
 
-        if shelf and company:
-            if shelf.company_id != company.id:
+        if rack:
+            if not rack.is_active:
                 raise serializers.ValidationError(
-                    {"shelf": "Shelf must belong to the selected company."}
+                    {"rack": "Cannot select an inactive rack."}
+                )
+            if not rack.warehouse.is_active:
+                raise serializers.ValidationError(
+                    {"rack": "Cannot select a rack in an inactive warehouse."}
+                )
+            if company and rack.company_id != company.id:
+                raise serializers.ValidationError(
+                    {"rack": "Rack must belong to your company."}
                 )
 
         return attrs

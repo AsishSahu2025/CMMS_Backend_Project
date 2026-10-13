@@ -56,8 +56,8 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
         "raw_material",
         "warehouse",
         "department",
-        "rack",
-        "shelf",
+        # "rack",
+        # "shelf",
         "quantity",
         "unit_cost",
         "total_cost",
@@ -72,8 +72,8 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
     list_filter = (
         "warehouse",
         "department",
-        "rack",
-        "shelf",
+        # "rack",
+        # "shelf",
         "created_at",
     )
 

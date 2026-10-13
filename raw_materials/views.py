@@ -28,11 +28,307 @@ from django.http import HttpResponse
 from .models import RawMaterialWarehouseStock
 
 
+# class RawMaterialListCreateView(APIView):
+#     permission_classes = [IsAuthenticated]
+
+#     def get(self, request):
+#         queryset = RawMaterial.objects.filter(company=request.user).prefetch_related(
+#             "warehouse_stocks",
+#             "stock_movements",
+#         )
+
+#         search = request.query_params.get("search")
+#         material_type = request.query_params.get("material_type")
+#         unit = request.query_params.get("unit")
+#         is_active = request.query_params.get("is_active")
+
+#         if search:
+#             search = search.strip()
+
+#             if len(search) > 100:
+#                 return Response(
+#                     {
+#                         "success": False,
+#                         "message": "Search value cannot exceed 100 characters.",
+#                     },
+#                     status=status.HTTP_400_BAD_REQUEST,
+#                 )
+
+#             if search:
+#                 queryset = queryset.filter(
+#                     Q(name__icontains=search)
+#                     | Q(code__icontains=search)
+#                     | Q(material_type__icontains=search)
+#                     | Q(grade__icontains=search)
+#                     | Q(manufacturer__icontains=search)
+#                     | Q(part_number__icontains=search)
+#                     | Q(supplier__icontains=search)
+#                 )
+
+#         if is_active is not None:
+#             if is_active.lower() not in ["true", "false"]:
+#                 return Response(
+#                     {
+#                         "success": False,
+#                         "message": "Invalid is_active value. Use true or false.",
+#                     },
+#                     status=status.HTTP_400_BAD_REQUEST,
+#                 )
+
+#             queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+#         if material_type:
+#             queryset = queryset.filter(material_type=material_type)
+
+#         if unit:
+#             queryset = queryset.filter(unit=unit)
+
+#         serializer = RawMaterialSerializer(queryset, many=True)
+
+#         return Response(
+#             {
+#                 "success": True,
+#                 "message": "Raw materials retrieved successfully.",
+#                 "data": serializer.data,
+#             },
+#             status=status.HTTP_200_OK,
+#         )
+
+#     @transaction.atomic
+#     def post(self, request):
+#         serializer = RawMaterialSerializer(data=request.data)
+
+#         if not serializer.is_valid():
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Raw material creation failed.",
+#                     "errors": serializer.errors,
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         data = serializer.validated_data.copy()
+
+#         name = data.get("name")
+
+#         if not name or not name.strip():
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Raw material name is required.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if RawMaterial.objects.filter(
+#             company=request.user,
+#             name__iexact=name.strip(),
+#             is_active=True,
+#         ).exists():
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "A raw material with this name already exists.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         warehouse = data.pop("warehouse", None)
+#         department = data.pop("department", None)
+#         rack = data.pop("rack", None)
+#         shelf = data.pop("shelf", None)
+
+#         quantity = data.pop("quantity", 0)
+#         reserved_quantity = data.pop("reserved_quantity", 0)
+#         unit_cost = data.pop("unit_cost", 0)
+#         reorder_level = data.pop("reorder_level", 0)
+#         maximum_stock_level = data.pop("maximum_stock_level", 0)
+#         remarks = data.pop("remarks", None)
+
+#         if quantity < 0:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Quantity cannot be negative.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if reserved_quantity < 0:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Reserved quantity cannot be negative.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if reserved_quantity > quantity:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Reserved quantity cannot be greater than quantity.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if reorder_level < 0:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Reorder level cannot be negative.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if maximum_stock_level < 0:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Maximum stock level cannot be negative.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if maximum_stock_level and reorder_level > maximum_stock_level:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Reorder level cannot be greater than maximum stock level.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if unit_cost < 0:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Unit cost cannot be negative.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if department and not warehouse:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Warehouse is required when department is provided.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if rack and not warehouse:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Warehouse is required when rack is provided.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if shelf and not rack:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Rack is required when shelf is provided.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if warehouse and warehouse.company != request.user:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Warehouse does not belong to the authenticated company.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if department and department.warehouse_id != warehouse.id:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Department must belong to the selected warehouse.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if rack and rack.warehouse_id != warehouse.id:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Rack must belong to the selected warehouse.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         if shelf and shelf.rack_id != rack.id:
+#             return Response(
+#                 {
+#                     "success": False,
+#                     "message": "Shelf must belong to the selected rack.",
+#                 },
+#                 status=status.HTTP_400_BAD_REQUEST,
+#             )
+
+#         raw_material = RawMaterial.objects.create(
+#             company=request.user,
+#             warehouse=warehouse,
+#             department=department,
+#             rack=rack,
+#             shelf=shelf,
+#             **data,
+#         )
+
+#         if warehouse:
+#             RawMaterialWarehouseStock.objects.create(
+#                 raw_material=raw_material,
+#                 warehouse=warehouse,
+#                 department=department,
+#                 rack=rack,
+#                 shelf=shelf,
+#                 quantity=quantity,
+#                 reserved_quantity=reserved_quantity,
+#                 unit_cost=unit_cost,
+#                 reorder_level=reorder_level,
+#                 maximum_stock_level=maximum_stock_level,
+#             )
+
+#             if quantity > 0:
+#                 RawMaterialStockMovement.objects.create(
+#                     company=request.user,
+#                     raw_material=raw_material,
+#                     movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+#                     to_warehouse=warehouse,
+#                     quantity=quantity,
+#                     remarks=remarks,
+#                 )
+
+#         raw_material.refresh_from_db()
+
+#         response_serializer = RawMaterialSerializer(raw_material)
+
+#         return Response(
+#             {
+#                 "success": True,
+#                 "message": "Raw material created successfully.",
+#                 "data": response_serializer.data,
+#             },
+#             status=status.HTTP_201_CREATED,
+#         )
+
+
+
+
+
 class RawMaterialListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = RawMaterial.objects.filter(company=request.user).prefetch_related(
+        queryset = RawMaterial.objects.filter(
+            company=request.user
+        ).prefetch_related(
             "warehouse_stocks",
             "stock_movements",
         )
@@ -49,7 +345,9 @@ class RawMaterialListCreateView(APIView):
                 return Response(
                     {
                         "success": False,
-                        "message": "Search value cannot exceed 100 characters.",
+                        "message": (
+                            "Search value cannot exceed 100 characters."
+                        ),
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -70,12 +368,16 @@ class RawMaterialListCreateView(APIView):
                 return Response(
                     {
                         "success": False,
-                        "message": "Invalid is_active value. Use true or false.",
+                        "message": (
+                            "Invalid is_active value. Use true or false."
+                        ),
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            queryset = queryset.filter(is_active=is_active.lower() == "true")
+            queryset = queryset.filter(
+                is_active=(is_active.lower() == "true")
+            )
 
         if material_type:
             queryset = queryset.filter(material_type=material_type)
@@ -83,7 +385,11 @@ class RawMaterialListCreateView(APIView):
         if unit:
             queryset = queryset.filter(unit=unit)
 
-        serializer = RawMaterialSerializer(queryset, many=True)
+        serializer = RawMaterialSerializer(
+            queryset,
+            many=True,
+            context={"request": request},
+        )
 
         return Response(
             {
@@ -96,7 +402,10 @@ class RawMaterialListCreateView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        serializer = RawMaterialSerializer(data=request.data)
+        serializer = RawMaterialSerializer(
+            data=request.data,
+            context={"request": request},
+        )
 
         if not serializer.is_valid():
             return Response(
@@ -108,206 +417,14 @@ class RawMaterialListCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        data = serializer.validated_data.copy()
+        # Only creates the master material. No stock, units,
+        # warehouse locations or stock movements are created here.
+        raw_material = serializer.save(company=request.user)
 
-        name = data.get("name")
-
-        if not name or not name.strip():
-            return Response(
-                {
-                    "success": False,
-                    "message": "Raw material name is required.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if RawMaterial.objects.filter(
-            company=request.user,
-            name__iexact=name.strip(),
-            is_active=True,
-        ).exists():
-            return Response(
-                {
-                    "success": False,
-                    "message": "A raw material with this name already exists.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        warehouse = data.pop("warehouse", None)
-        department = data.pop("department", None)
-        rack = data.pop("rack", None)
-        shelf = data.pop("shelf", None)
-
-        quantity = data.pop("quantity", 0)
-        reserved_quantity = data.pop("reserved_quantity", 0)
-        unit_cost = data.pop("unit_cost", 0)
-        reorder_level = data.pop("reorder_level", 0)
-        maximum_stock_level = data.pop("maximum_stock_level", 0)
-        remarks = data.pop("remarks", None)
-
-        if quantity < 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Quantity cannot be negative.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if reserved_quantity < 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Reserved quantity cannot be negative.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if reserved_quantity > quantity:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Reserved quantity cannot be greater than quantity.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if reorder_level < 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Reorder level cannot be negative.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if maximum_stock_level < 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Maximum stock level cannot be negative.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if maximum_stock_level and reorder_level > maximum_stock_level:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Reorder level cannot be greater than maximum stock level.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if unit_cost < 0:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Unit cost cannot be negative.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if department and not warehouse:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Warehouse is required when department is provided.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if rack and not warehouse:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Warehouse is required when rack is provided.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if shelf and not rack:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Rack is required when shelf is provided.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if warehouse and warehouse.company != request.user:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Warehouse does not belong to the authenticated company.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if department and department.warehouse_id != warehouse.id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Department must belong to the selected warehouse.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if rack and rack.warehouse_id != warehouse.id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Rack must belong to the selected warehouse.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if shelf and shelf.rack_id != rack.id:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Shelf must belong to the selected rack.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        raw_material = RawMaterial.objects.create(
-            company=request.user,
-            warehouse=warehouse,
-            department=department,
-            rack=rack,
-            shelf=shelf,
-            **data,
+        response_serializer = RawMaterialSerializer(
+            raw_material,
+            context={"request": request},
         )
-
-        if warehouse:
-            RawMaterialWarehouseStock.objects.create(
-                raw_material=raw_material,
-                warehouse=warehouse,
-                department=department,
-                rack=rack,
-                shelf=shelf,
-                quantity=quantity,
-                reserved_quantity=reserved_quantity,
-                unit_cost=unit_cost,
-                reorder_level=reorder_level,
-                maximum_stock_level=maximum_stock_level,
-            )
-
-            if quantity > 0:
-                RawMaterialStockMovement.objects.create(
-                    company=request.user,
-                    raw_material=raw_material,
-                    movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
-                    to_warehouse=warehouse,
-                    quantity=quantity,
-                    remarks=remarks,
-                )
-
-        raw_material.refresh_from_db()
-
-        response_serializer = RawMaterialSerializer(raw_material)
 
         return Response(
             {
@@ -317,6 +434,7 @@ class RawMaterialListCreateView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 
 # ==========================================================

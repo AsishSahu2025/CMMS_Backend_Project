@@ -3,7 +3,7 @@ from django.db.models import Q
 from django.http import HttpResponse, request
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,12 +17,14 @@ from .models import (
     ComponentCategory,
     Component,
     ComponentDocument,
+    ComponentSerial,
     ComponentWarehouseStock,
     ComponentStockMovement,
 )
 
 from .serializers import (
     ComponentCategorySerializer,
+    ComponentSerialSerializer,
     ComponentSerializer,
     ComponentDocumentSerializer,
     ComponentWarehouseStockSerializer,
@@ -275,39 +277,99 @@ class ComponentCategoryDeleteAPIView(BaseAPIView):
 
 class ComponentCreateAPIView(BaseAPIView):
 
+    @transaction.atomic
     def post(self, request):
-
         serializer = ComponentSerializer(
             data=request.data,
             context={"request": request},
         )
-
         serializer.is_valid(raise_exception=True)
+
+        validated_data = serializer.validated_data.copy()
+        warehouse_stocks_data = validated_data.pop("warehouse_stocks", [])
+        validated_data.pop("photo", None)
 
         photo = request.FILES.get("photo")
 
-        with transaction.atomic():
+        component = Component.objects.create(
+            company=request.user,
+            **validated_data,
+        )
 
-            validated_data = serializer.validated_data.copy()
+        for stock_data in warehouse_stocks_data:
+            stock_data = stock_data.copy()
+            stock_data.pop("component", None)
 
-            validated_data.pop("photo", None)
-
-            component = Component.objects.create(company=request.user, **validated_data)
-
-            if photo:
-                ComponentDocument.objects.create(
-                    component=component,
-                    document_type=ComponentDocument.DocumentType.IMAGE,
-                    document=photo,
-                    title="Component Photo",
+            warehouse = stock_data.get("warehouse")
+            if not warehouse or warehouse.company_id != request.user.id:
+                raise serializers.ValidationError(
+                    {"warehouse_stocks": "Each warehouse must belong to your company."}
                 )
+
+            quantity = stock_data.pop("quantity", 0)
+            reserved_quantity = stock_data.pop("reserved_quantity", 0)
+
+            if quantity < 0:
+                raise serializers.ValidationError(
+                    {"warehouse_stocks": "Quantity cannot be negative."}
+                )
+
+            if reserved_quantity < 0 or reserved_quantity > quantity:
+                raise serializers.ValidationError(
+                    {
+                        "warehouse_stocks": (
+                            "Reserved quantity must be between zero and the stock quantity."
+                        )
+                    }
+                )
+
+            stock = ComponentWarehouseStock.objects.create(
+                component=component,
+                warehouse=warehouse,
+                quantity=0,
+                reserved_quantity=0,
+            )
+
+            stock_serializer = ComponentWarehouseStockSerializer(
+                stock,
+                data=stock_data,
+                partial=True,
+                context={"request": request},
+            )
+            stock_serializer.is_valid(raise_exception=True)
+            stock = stock_serializer.save()
+
+            if quantity > 0:
+                ComponentStockMovement.objects.create(
+                    company=request.user,
+                    component=component,
+                    movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                    to_warehouse=warehouse,
+                    quantity=quantity,
+                    transaction_date=timezone.now(),
+                    remarks="Initial stock added during component creation",
+                )
+
+            stock.reserved_quantity = reserved_quantity
+            stock.save(update_fields=["reserved_quantity", "updated_at"])
+
+        if photo:
+            ComponentDocument.objects.create(
+                component=component,
+                document_type=ComponentDocument.DocumentType.IMAGE,
+                document=photo,
+                title="Component Photo",
+            )
+
+        component.refresh_from_db()
 
         return Response(
             {
                 "success": True,
                 "message": "Component created successfully.",
                 "data": ComponentSerializer(
-                    component, context={"request": request}
+                    component,
+                    context={"request": request},
                 ).data,
             },
             status=status.HTTP_201_CREATED,
@@ -544,11 +606,18 @@ class ComponentUpdateAPIView(BaseAPIView):
         )
 
     def update_warehouse_stocks(self, component, warehouse_stocks, company):
-
         for stock_data in warehouse_stocks:
+            stock_data = stock_data.copy()
 
-            stock_id = stock_data.get("id")
+            stock_id = stock_data.pop("id", None)
+            stock_data.pop("component", None)
+
             warehouse_id = stock_data.get("warehouse")
+
+            if not warehouse_id:
+                raise serializers.ValidationError(
+                    {"warehouse": "Warehouse is required."}
+                )
 
             warehouse = get_object_or_404(
                 Warehouse,
@@ -556,118 +625,117 @@ class ComponentUpdateAPIView(BaseAPIView):
                 company=company,
             )
 
-            stock_data = stock_data.copy()
-            stock_data.pop("id", None)
-            stock_data.pop("component", None)
-
-            new_quantity = stock_data.get("quantity")
-
-            if new_quantity is None:
-                continue
-
-            new_quantity = int(new_quantity)
-
-            # ==========================================================
-            # FIND EXISTING STOCK
-            # ==========================================================
-
             if stock_id:
-
                 stock = get_object_or_404(
                     ComponentWarehouseStock,
                     id=stock_id,
                     component=component,
                     warehouse=warehouse,
                 )
-
             else:
-
                 stock = ComponentWarehouseStock.objects.filter(
                     component=component,
                     warehouse=warehouse,
                 ).first()
 
-            # ==========================================================
-            # NEW WAREHOUSE STOCK
-            # ==========================================================
+            new_quantity = stock_data.pop("quantity", None)
+            reserved_quantity = stock_data.pop("reserved_quantity", None)
 
-            if stock is None:
-
-                serializer = ComponentWarehouseStockSerializer(data=stock_data)
-
-                serializer.is_valid(raise_exception=True)
-
-                stock = serializer.save(
-                    component=component,
-                    warehouse=warehouse,
-                )
-
-                # Create STOCK_IN movement
-                if stock.quantity > 0:
-
-                    ComponentStockMovement.objects.create(
-                        company=company,
-                        component=component,
-                        movement_type=ComponentStockMovement.MovementType.STOCK_IN,
-                        to_warehouse=warehouse,
-                        quantity=stock.quantity,
-                        transaction_date=timezone.now(),
-                        remarks="Initial stock added to warehouse",
+            if new_quantity is not None:
+                try:
+                    new_quantity = int(new_quantity)
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError(
+                        {"quantity": "Quantity must be a valid integer."}
                     )
 
-            # ==========================================================
-            # EXISTING WAREHOUSE STOCK
-            # ==========================================================
+                if new_quantity < 0:
+                    raise serializers.ValidationError(
+                        {"quantity": "Quantity cannot be negative."}
+                    )
 
+            if reserved_quantity is not None:
+                try:
+                    reserved_quantity = int(reserved_quantity)
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError(
+                        {
+                            "reserved_quantity": (
+                                "Reserved quantity must be a valid integer."
+                            )
+                        }
+                    )
+
+                if reserved_quantity < 0:
+                    raise serializers.ValidationError(
+                        {"reserved_quantity": ("Reserved quantity cannot be negative.")}
+                    )
+
+            if stock is None:
+                stock = ComponentWarehouseStock.objects.create(
+                    component=component,
+                    warehouse=warehouse,
+                    quantity=0,
+                    reserved_quantity=0,
+                )
+                old_quantity = 0
             else:
-
                 old_quantity = stock.quantity
 
-                serializer = ComponentWarehouseStockSerializer(
-                    stock,
-                    data=stock_data,
-                    partial=True,
-                )
+            serializer = ComponentWarehouseStockSerializer(
+                stock,
+                data=stock_data,
+                partial=True,
+                context={"request": self.request},
+            )
+            serializer.is_valid(raise_exception=True)
+            stock = serializer.save()
 
-                serializer.is_valid(raise_exception=True)
+            if new_quantity is not None:
+                difference = new_quantity - old_quantity
 
-                stock = serializer.save()
-
-                # ======================================================
-                # STOCK IN
-                # ======================================================
-
-                if new_quantity > old_quantity:
-
-                    quantity_added = new_quantity - old_quantity
-
+                if difference > 0:
                     ComponentStockMovement.objects.create(
                         company=company,
                         component=component,
-                        movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                        movement_type=(ComponentStockMovement.MovementType.STOCK_IN),
                         to_warehouse=warehouse,
-                        quantity=quantity_added,
+                        quantity=difference,
                         transaction_date=timezone.now(),
                         remarks="Stock increased during component update",
                     )
 
-                # ======================================================
-                # STOCK OUT
-                # ======================================================
-
-                elif new_quantity < old_quantity:
-
-                    quantity_removed = old_quantity - new_quantity
-
+                elif difference < 0:
                     ComponentStockMovement.objects.create(
                         company=company,
                         component=component,
-                        movement_type=ComponentStockMovement.MovementType.STOCK_OUT,
+                        movement_type=(ComponentStockMovement.MovementType.STOCK_OUT),
                         from_warehouse=warehouse,
-                        quantity=quantity_removed,
+                        quantity=abs(difference),
                         transaction_date=timezone.now(),
                         remarks="Stock decreased during component update",
                     )
+
+            stock.refresh_from_db()
+
+            final_reserved_quantity = (
+                reserved_quantity
+                if reserved_quantity is not None
+                else stock.reserved_quantity
+            )
+
+            if final_reserved_quantity > stock.quantity:
+                raise serializers.ValidationError(
+                    {
+                        "reserved_quantity": (
+                            "Reserved quantity cannot be greater than total quantity."
+                        )
+                    }
+                )
+
+            if reserved_quantity is not None:
+                stock.reserved_quantity = reserved_quantity
+                stock.save(update_fields=["reserved_quantity", "updated_at"])
 
 
 # ===============================================================
@@ -945,20 +1013,20 @@ class ComponentDocumentDeleteAPIView(BaseAPIView):
 
 class ComponentWarehouseStockCreateAPIView(BaseAPIView):
 
+    @transaction.atomic
     def post(self, request):
-
         serializer = ComponentWarehouseStockSerializer(
             data=request.data,
             context={"request": request},
         )
-
         serializer.is_valid(raise_exception=True)
 
         component = serializer.validated_data.get("component")
         warehouse = serializer.validated_data.get("warehouse")
+        quantity = serializer.validated_data.get("quantity", 0)
+        reserved_quantity = serializer.validated_data.get("reserved_quantity", 0)
 
-        if component.company_id != request.user.id:
-
+        if not component or component.company_id != request.user.id:
             return Response(
                 {
                     "success": False,
@@ -967,8 +1035,7 @@ class ComponentWarehouseStockCreateAPIView(BaseAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if warehouse.company_id != request.user.id:
-
+        if not warehouse or warehouse.company_id != request.user.id:
             return Response(
                 {
                     "success": False,
@@ -977,7 +1044,45 @@ class ComponentWarehouseStockCreateAPIView(BaseAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        stock = serializer.save()
+        if reserved_quantity > quantity:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Reserved quantity cannot be greater than quantity.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if ComponentWarehouseStock.objects.filter(
+            component=component,
+            warehouse=warehouse,
+        ).exists():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Stock already exists for this component and warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        stock = serializer.save(
+            quantity=0,
+            reserved_quantity=0,
+        )
+
+        if quantity > 0:
+            ComponentStockMovement.objects.create(
+                company=request.user,
+                component=component,
+                movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+                to_warehouse=warehouse,
+                quantity=quantity,
+                transaction_date=timezone.now(),
+                remarks="Initial stock added to warehouse",
+            )
+
+        stock.reserved_quantity = reserved_quantity
+        stock.save(update_fields=["reserved_quantity", "updated_at"])
 
         return Response(
             {
@@ -2175,4 +2280,84 @@ class ComponentImportView(APIView):
                 },
             },
             status=status.HTTP_201_CREATED,
+        )
+
+class ComponentSerialListAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        serials = ComponentSerial.objects.filter(
+            company=request.user
+        ).select_related(
+            "component",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+            "stock_movement",
+        ).order_by("-created_at")
+
+        component_id = request.query_params.get("component")
+        warehouse_id = request.query_params.get("warehouse")
+        serial_status = request.query_params.get("status")
+        is_active = request.query_params.get("is_active")
+        search = request.query_params.get("search")
+
+        if component_id:
+            serials = serials.filter(component_id=component_id)
+
+        if warehouse_id:
+            serials = serials.filter(warehouse_id=warehouse_id)
+
+        if serial_status:
+            valid_statuses = ComponentSerial.Status.values
+
+            if serial_status not in valid_statuses:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid status.",
+                        "valid_statuses": valid_statuses,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serials = serials.filter(status=serial_status)
+
+        if is_active is not None:
+            if is_active.lower() not in ["true", "false"]:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid is_active value. Use true or false.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serials = serials.filter(
+                is_active=is_active.lower() == "true"
+            )
+
+        if search:
+            serials = serials.filter(
+                Q(serial_number__icontains=search)
+                | Q(batch_number__icontains=search)
+                | Q(component__component_name__icontains=search)
+                | Q(component__component_code__icontains=search)
+            )
+
+        serializer = ComponentSerialSerializer(
+            serials,
+            many=True,
+            context={"request": request},
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component serials retrieved successfully.",
+                "count": serials.count(),
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
         )

@@ -1,9 +1,10 @@
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 
 from organizations.models import Company
 from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
-from django.utils import timezone
+
 
 class ComponentCategory(models.Model):
 
@@ -34,7 +35,6 @@ class ComponentCategory(models.Model):
     def save(self, *args, **kwargs):
         if not self.code:
             prefix = self.name.upper().replace(" ", "").replace("-", "").replace("_", "")[:4]
-
             if not prefix:
                 prefix = "CAT"
 
@@ -48,7 +48,6 @@ class ComponentCategory(models.Model):
                     last_number = int(last_category.code.split("-")[-1])
                 except (ValueError, IndexError):
                     last_number = 0
-
                 new_number = last_number + 1
             else:
                 new_number = 1
@@ -115,7 +114,6 @@ class Component(models.Model):
 
         if not self.component_code:
             prefix = self.component_name.upper().replace(" ", "").replace("-", "").replace("_", "")[:4]
-
             if not prefix:
                 prefix = "CMP"
 
@@ -129,7 +127,6 @@ class Component(models.Model):
                     last_number = int(last_component.component_code.split("-")[-1])
                 except (ValueError, IndexError):
                     last_number = 0
-
                 new_number = last_number + 1
             else:
                 new_number = 1
@@ -187,9 +184,11 @@ class ComponentWarehouseStock(models.Model):
 
     component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="warehouse_stocks")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="component_stocks")
-    department = models.ForeignKey(WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    department = models.ForeignKey(
+        WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks"
+    )
     rack = models.ForeignKey(Rack, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
-    shelf = models.ForeignKey(Shelf,on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
+    shelf = models.ForeignKey(Shelf, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stocks")
     quantity = models.PositiveIntegerField(default=0)
     unit_of_measure = models.CharField(max_length=20, choices=UnitOfMeasure.choices, default=UnitOfMeasure.PCS)
     reserved_quantity = models.PositiveIntegerField(default=0)
@@ -197,19 +196,17 @@ class ComponentWarehouseStock(models.Model):
     maximum_stock_level = models.PositiveIntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True) 
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "component_warehouse_stock"
         ordering = ["-created_at"]
-
         constraints = [
             models.UniqueConstraint(
                 fields=["component", "warehouse"],
                 name="unique_component_warehouse_stock"
             ),
         ]
-
         indexes = [
             models.Index(fields=["component"]),
             models.Index(fields=["warehouse"]),
@@ -231,7 +228,6 @@ class ComponentWarehouseStock(models.Model):
         return self.available_quantity <= self.reorder_level
 
     def clean(self):
-
         if self.component_id and self.warehouse_id:
             if self.component.company_id != self.warehouse.company_id:
                 raise ValidationError({
@@ -239,40 +235,22 @@ class ComponentWarehouseStock(models.Model):
                 })
 
         if self.department_id:
-
             if not self.warehouse_id:
-                raise ValidationError({
-                    "warehouse": "Warehouse is required when department is selected."
-                })
-
+                raise ValidationError({"warehouse": "Warehouse is required when department is selected."})
             if self.department.warehouse_id != self.warehouse_id:
-                raise ValidationError({
-                    "department": "Department must belong to the selected warehouse."
-                })
+                raise ValidationError({"department": "Department must belong to the selected warehouse."})
 
         if self.rack_id:
-
             if not self.warehouse_id:
-                raise ValidationError({
-                    "warehouse": "Warehouse is required when rack is selected."
-                })
-
+                raise ValidationError({"warehouse": "Warehouse is required when rack is selected."})
             if self.rack.warehouse_id != self.warehouse_id:
-                raise ValidationError({
-                    "rack": "Rack must belong to the selected warehouse."
-                })
+                raise ValidationError({"rack": "Rack must belong to the selected warehouse."})
 
         if self.shelf_id:
-
             if not self.rack_id:
-                raise ValidationError({
-                    "rack": "Rack is required when shelf is selected."
-                })
-
+                raise ValidationError({"rack": "Rack is required when shelf is selected."})
             if self.shelf.rack_id != self.rack_id:
-                raise ValidationError({
-                    "shelf": "Shelf must belong to the selected rack."
-                })
+                raise ValidationError({"shelf": "Shelf must belong to the selected rack."})
 
         if self.reserved_quantity > self.quantity:
             raise ValidationError({
@@ -288,36 +266,27 @@ class ComponentWarehouseStock(models.Model):
         self.full_clean()
         super().save(*args, **kwargs)
 
+
 class ComponentSerial(models.Model):
+
     class Status(models.TextChoices):
         AVAILABLE = "AVAILABLE", "Available"
-        RESERVED  = "RESERVED",  "Reserved"
-        ISSUED    = "ISSUED",    "Issued"
-        DAMAGED   = "DAMAGED",   "Damaged"
-        SCRAPPED  = "SCRAPPED",  "Scrapped"
+        RESERVED = "RESERVED", "Reserved"
+        ISSUED = "ISSUED", "Issued"
+        DAMAGED = "DAMAGED", "Damaged"
+        SCRAPPED = "SCRAPPED", "Scrapped"
 
-    company = models.ForeignKey(
-        Company, on_delete=models.CASCADE, related_name="component_serials"
-    )
-    component = models.ForeignKey(
-        Component, on_delete=models.CASCADE, related_name="serials"
-    )
-    warehouse = models.ForeignKey(
-        Warehouse, on_delete=models.CASCADE, related_name="component_serials"
-    )
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_serials")
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="serials")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="component_serials")
     department = models.ForeignKey(
-        WarehouseDepartment, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="component_serials"
+        WarehouseDepartment, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_serials"
     )
-    rack = models.ForeignKey(
-        Rack, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="component_serials"
+    rack = models.ForeignKey(Rack, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_serials")
+    shelf = models.ForeignKey(Shelf, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_serials")
+    stock_movement = models.ForeignKey(
+        "ComponentStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="serials"
     )
-    shelf = models.ForeignKey(
-        Shelf, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="component_serials"
-    )
-    stock_movement = models.ForeignKey("ComponentStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="serials")
     serial_number = models.CharField(max_length=100)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.AVAILABLE)
     batch_number = models.CharField(max_length=100, blank=True, null=True)
@@ -344,9 +313,8 @@ class ComponentSerial(models.Model):
 
     def __str__(self):
         return f"{self.component.component_code} - {self.serial_number}"
-# ===================================================
-#                 Component Stock Movement
-# ===================================================
+
+
 class ComponentStockMovement(models.Model):
 
     class MovementType(models.TextChoices):
@@ -359,8 +327,12 @@ class ComponentStockMovement(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_stock_movements")
     component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="stock_movements")
     movement_type = models.CharField(max_length=20, choices=MovementType.choices)
-    from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from")
-    to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to")
+    from_warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from"
+    )
+    to_warehouse = models.ForeignKey(
+        Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to"
+    )
     quantity = models.PositiveIntegerField()
     batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     reference_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
@@ -410,64 +382,233 @@ class ComponentStockMovement(models.Model):
 
         if self.movement_type == self.MovementType.TRANSFER:
             if not self.from_warehouse_id:
-                raise ValidationError({
-                    "from_warehouse": "Source warehouse is required for transfer."
-                })
-
+                raise ValidationError({"from_warehouse": "Source warehouse is required for transfer."})
             if not self.to_warehouse_id:
-                raise ValidationError({
-                    "to_warehouse": "Destination warehouse is required for transfer."
-                })
-
+                raise ValidationError({"to_warehouse": "Destination warehouse is required for transfer."})
             if self.from_warehouse_id == self.to_warehouse_id:
-                raise ValidationError({
-                    "to_warehouse": "Source and destination warehouse cannot be the same."
-                })
+                raise ValidationError({"to_warehouse": "Source and destination warehouse cannot be the same."})
 
         elif self.movement_type == self.MovementType.STOCK_IN:
             if not self.to_warehouse_id:
-                raise ValidationError({
-                    "to_warehouse": "Destination warehouse is required for stock in."
-                })
-
+                raise ValidationError({"to_warehouse": "Destination warehouse is required for stock in."})
             if self.from_warehouse_id:
-                raise ValidationError({
-                    "from_warehouse": "Source warehouse should not be provided for stock in."
-                })
+                raise ValidationError({"from_warehouse": "Source warehouse should not be provided for stock in."})
 
         elif self.movement_type == self.MovementType.STOCK_OUT:
             if not self.from_warehouse_id:
-                raise ValidationError({
-                    "from_warehouse": "Source warehouse is required for stock out."
-                })
-
+                raise ValidationError({"from_warehouse": "Source warehouse is required for stock out."})
             if self.to_warehouse_id:
-                raise ValidationError({
-                    "to_warehouse": "Destination warehouse should not be provided for stock out."
-                })
+                raise ValidationError({"to_warehouse": "Destination warehouse should not be provided for stock out."})
 
         elif self.movement_type == self.MovementType.RETURN:
             if not self.to_warehouse_id:
-                raise ValidationError({
-                    "to_warehouse": "Destination warehouse is required for return."
-                })
+                raise ValidationError({"to_warehouse": "Destination warehouse is required for return."})
 
         elif self.movement_type == self.MovementType.ADJUSTMENT:
             if not self.to_warehouse_id and not self.from_warehouse_id:
+                raise ValidationError({"warehouse": "Warehouse is required for adjustment."})
+            if self.from_warehouse_id and self.to_warehouse_id:
+                raise ValidationError({"to_warehouse": "Adjustment cannot have both source and destination warehouses."})
+
+    # ------------------------------------------------------------------
+    # Helper: Generate unique serial numbers
+    # ------------------------------------------------------------------
+    
+    def _generate_serial_numbers(self, quantity):
+        prefix = self.component.component_code or "CMP"
+
+        last_serial = (
+            ComponentSerial.objects.filter(
+                company=self.company,
+                component=self.component,
+                serial_number__startswith=f"{prefix}-",
+            )
+            .order_by("-id")
+            .first()
+        )
+
+        start = 1
+
+        if last_serial:
+            try:
+                start = int(last_serial.serial_number.rsplit("-", 1)[-1]) + 1
+            except (ValueError, IndexError):
+                start = 1
+
+        return [
+            f"{prefix}-{start + i:06d}"
+            for i in range(quantity)
+        ]
+
+    # ------------------------------------------------------------------
+    # Helper: Update warehouse stock quantity
+    # ------------------------------------------------------------------
+    def _update_warehouse_stock(self):
+        qty = self.quantity
+
+        if self.movement_type in [
+            self.MovementType.STOCK_IN,
+            self.MovementType.RETURN,
+        ]:
+            stock, _ = ComponentWarehouseStock.objects.get_or_create(
+                component=self.component,
+                warehouse=self.to_warehouse,
+                defaults={"quantity": 0},
+            )
+
+            stock.quantity += qty
+            stock.save(update_fields=["quantity", "updated_at"])
+
+        elif self.movement_type == self.MovementType.STOCK_OUT:
+            stock = (
+                ComponentWarehouseStock.objects.select_for_update()
+                .filter(
+                    component=self.component,
+                    warehouse=self.from_warehouse,
+                )
+                .first()
+            )
+
+            available = stock.available_quantity if stock else 0
+
+            if not stock or available < qty:
                 raise ValidationError({
-                    "warehouse": "Warehouse is required for adjustment."
+                    "quantity": (
+                        f"Insufficient stock. Available: {available}, "
+                        f"requested: {qty}."
+                    )
                 })
 
-            if self.from_warehouse_id and self.to_warehouse_id:
+            stock.quantity -= qty
+            stock.save(update_fields=["quantity", "updated_at"])
+
+            # Mark issued serials as ISSUED.
+            serials = list(
+                ComponentSerial.objects.select_for_update()
+                .filter(
+                    company=self.company,
+                    component=self.component,
+                    warehouse=self.from_warehouse,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                )
+                .order_by("id")[:qty]
+            )
+
+            for serial in serials:
+                serial.status = ComponentSerial.Status.ISSUED
+                serial.stock_movement = self
+
+            if serials:
+                ComponentSerial.objects.bulk_update(
+                    serials,
+                    ["status", "stock_movement"],
+                )
+
+        elif self.movement_type == self.MovementType.TRANSFER:
+            from_stock = (
+                ComponentWarehouseStock.objects.select_for_update()
+                .filter(
+                    component=self.component,
+                    warehouse=self.from_warehouse,
+                )
+                .first()
+            )
+
+            available = from_stock.available_quantity if from_stock else 0
+
+            if not from_stock or available < qty:
                 raise ValidationError({
-                    "to_warehouse": "Adjustment cannot have both source and destination warehouses."
+                    "quantity": (
+                        f"Insufficient stock in source warehouse. "
+                        f"Available: {available}, requested: {qty}."
+                    )
                 })
+
+            from_stock.quantity -= qty
+            from_stock.save(update_fields=["quantity", "updated_at"])
+
+            to_stock, _ = ComponentWarehouseStock.objects.get_or_create(
+                component=self.component,
+                warehouse=self.to_warehouse,
+                defaults={"quantity": 0},
+            )
+
+            to_stock.quantity += qty
+            to_stock.save(update_fields=["quantity", "updated_at"])
+
+            # Move available serial records to the destination warehouse.
+            serials = list(
+                ComponentSerial.objects.select_for_update()
+                .filter(
+                    company=self.company,
+                    component=self.component,
+                    warehouse=self.from_warehouse,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                )
+                .order_by("id")[:qty]
+            )
+
+            for serial in serials:
+                serial.warehouse = self.to_warehouse
+                serial.stock_movement = self
+
+            if serials:
+                ComponentSerial.objects.bulk_update(
+                    serials,
+                    ["warehouse", "stock_movement"],
+                )
+
+        elif self.movement_type == self.MovementType.ADJUSTMENT:
+            warehouse = self.to_warehouse or self.from_warehouse
+
+            stock, _ = ComponentWarehouseStock.objects.get_or_create(
+                component=self.component,
+                warehouse=warehouse,
+                defaults={"quantity": 0},
+            )
+
+            stock.quantity += qty
+            stock.save(update_fields=["quantity", "updated_at"])
+
+    # ------------------------------------------------------------------
+    # Helper: Create ComponentSerial records
+    # ------------------------------------------------------------------
+    def _create_serials(self):
+        if self.movement_type not in [
+            self.MovementType.STOCK_IN,
+            self.MovementType.RETURN,
+        ]:
+            return
+
+        if not self.to_warehouse:
+            return
+
+        serial_numbers = self._generate_serial_numbers(self.quantity)
+
+        serials = [
+            ComponentSerial(
+                company=self.company,
+                component=self.component,
+                warehouse=self.to_warehouse,
+                stock_movement=self,
+                serial_number=serial_number,
+                status=ComponentSerial.Status.AVAILABLE,
+                batch_number=self.batch_number,
+                received_date=self.transaction_date,
+            )
+            for serial_number in serial_numbers
+        ]
+
+        ComponentSerial.objects.bulk_create(serials)
 
     def save(self, *args, **kwargs):
         self.full_clean()
 
         date_prefix = timezone.now().strftime("%Y%m%d")
 
+        # Generate batch_number
         if not self.batch_number:
             last_batch = ComponentStockMovement.objects.filter(
                 company=self.company,
@@ -484,6 +625,7 @@ class ComponentStockMovement(models.Model):
 
             self.batch_number = f"BATCH-{date_prefix}-{last_batch_number + 1:04d}"
 
+        # Generate reference_number
         if not self.reference_number:
             reference_prefix = {
                 self.MovementType.STOCK_IN: "STIN",
@@ -507,8 +649,14 @@ class ComponentStockMovement(models.Model):
             else:
                 last_reference_number = 0
 
-            self.reference_number = (
-                f"{reference_prefix}-{date_prefix}-{last_reference_number + 1:04d}"
-            )
+            self.reference_number = f"{reference_prefix}-{date_prefix}-{last_reference_number + 1:04d}"
 
-        super().save(*args, **kwargs)
+        # Use transaction so stock + serials are atomic
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+
+            # Update warehouse stock quantity
+            self._update_warehouse_stock()
+
+            # Create individual serials (only for STOCK_IN / RETURN)
+            self._create_serials()

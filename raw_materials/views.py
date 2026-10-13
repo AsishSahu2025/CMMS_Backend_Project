@@ -1281,12 +1281,13 @@ class RawMaterialDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        raw_material.delete()
+        raw_material.is_active = False
+        raw_material.save(update_fields=["is_active", "updated_at"])
 
         return Response(
             {
                 "success": True,
-                "message": "Raw material deleted successfully.",
+                "message": "Raw material deleted successfully and Trashed",
             },
             status=status.HTTP_200_OK,
         )
@@ -3114,3 +3115,48 @@ class RawMaterialWarehouseStockImportView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+
+
+
+
+class RawMaterialRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        raw_material = RawMaterial.objects.filter(
+            id=pk,
+            company=request.user
+        ).first()
+
+        if not raw_material:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Raw material not found."
+                },
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if raw_material.is_active:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Raw material is already restored."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        raw_material.is_active = True
+        raw_material.save(
+            update_fields=["is_active", "updated_at"]
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Raw material restored successfully."
+            },
+            status=status.HTTP_200_OK
+        )

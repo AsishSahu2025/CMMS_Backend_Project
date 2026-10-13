@@ -245,10 +245,12 @@ class RawMaterialSerializer(serializers.ModelSerializer):
     )
 
     stock_quantity = serializers.IntegerField(read_only=True)
+
     reserved_stock_quantity = serializers.IntegerField(
         source="reserved_quantity",
         read_only=True,
     )
+
     available_quantity = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -290,6 +292,7 @@ class RawMaterialSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
         read_only_fields = [
             "id",
             "company",
@@ -304,104 +307,257 @@ class RawMaterialSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        if self.instance:
-            quantity = attrs.get(
-                "quantity",
-                self.instance.quantity or 0,
-            )
-            reserved_quantity = attrs.get(
-                "reserved_quantity",
-                self.instance.reserved_quantity or 0,
-            )
-            reorder_level = attrs.get(
-                "reorder_level",
-                self.instance.reorder_level or 0,
-            )
-            maximum_stock_level = attrs.get(
-                "maximum_stock_level",
-                self.instance.maximum_stock_level or 0,
-            )
-        else:
-            quantity = attrs.get("quantity", 0)
-            reserved_quantity = attrs.get("reserved_quantity", 0)
-            reorder_level = attrs.get("reorder_level", 0)
-            maximum_stock_level = attrs.get("maximum_stock_level", 0)
-
-        if reserved_quantity > quantity:
-            raise serializers.ValidationError(
-                {
-                    "reserved_quantity": "Reserved quantity cannot be greater than quantity."
-                }
-            )
-
-        if maximum_stock_level and reorder_level > maximum_stock_level:
-            raise serializers.ValidationError(
-                {
-                    "reorder_level": "Reorder level cannot be greater than maximum stock level."
-                }
-            )
+        instance = self.instance
 
         warehouse = attrs.get(
             "warehouse",
-            self.instance.warehouse if self.instance else None,
+            getattr(instance, "warehouse", None) if instance else None,
         )
 
         department = attrs.get(
             "department",
-            self.instance.department if self.instance else None,
+            getattr(instance, "department", None) if instance else None,
         )
 
         rack = attrs.get(
             "rack",
-            self.instance.rack if self.instance else None,
+            getattr(instance, "rack", None) if instance else None,
         )
 
         shelf = attrs.get(
             "shelf",
-            self.instance.shelf if self.instance else None,
+            getattr(instance, "shelf", None) if instance else None,
         )
+
+        quantity = attrs.get("quantity")
+        reserved_quantity = attrs.get("reserved_quantity")
+        reorder_level = attrs.get("reorder_level")
+        maximum_stock_level = attrs.get("maximum_stock_level")
+
+        unit_cost = attrs.get("unit_cost")
+
+        stock = None
+
+        if instance and warehouse:
+            stock = RawMaterialWarehouseStock.objects.filter(
+                raw_material=instance,
+                warehouse=warehouse,
+            ).first()
+
+        if stock:
+            if quantity is None:
+                quantity = stock.quantity
+
+            if reserved_quantity is None:
+                reserved_quantity = stock.reserved_quantity
+
+            if reorder_level is None:
+                reorder_level = stock.reorder_level
+
+            if maximum_stock_level is None:
+                maximum_stock_level = stock.maximum_stock_level
+
+        if quantity is not None and reserved_quantity is not None:
+            if reserved_quantity > quantity:
+                raise serializers.ValidationError({
+                    "reserved_quantity": (
+                        "Reserved quantity cannot be greater than quantity."
+                    )
+                })
+
+        if (
+            reorder_level is not None
+            and maximum_stock_level is not None
+            and maximum_stock_level > 0
+            and reorder_level > maximum_stock_level
+        ):
+            raise serializers.ValidationError({
+                "reorder_level": (
+                    "Reorder level cannot be greater than maximum stock level."
+                )
+            })
 
         if warehouse and department:
             if department.warehouse_id != warehouse.id:
-                raise serializers.ValidationError(
-                    {
-                        "department": "Department does not belong to the selected warehouse."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "department": (
+                        "Department does not belong to the selected warehouse."
+                    )
+                })
 
         if warehouse and rack:
             if rack.warehouse_id != warehouse.id:
-                raise serializers.ValidationError(
-                    {
-                        "rack": "Rack does not belong to the selected warehouse."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "rack": (
+                        "Rack does not belong to the selected warehouse."
+                    )
+                })
 
         if warehouse and shelf:
             if shelf.rack.warehouse_id != warehouse.id:
-                raise serializers.ValidationError(
-                    {
-                        "shelf": "Shelf does not belong to the selected warehouse."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "shelf": (
+                        "Shelf does not belong to the selected warehouse."
+                    )
+                })
 
         if department and rack:
             if rack.department_id != department.id:
-                raise serializers.ValidationError(
-                    {
-                        "rack": "Rack does not belong to the selected department."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "rack": (
+                        "Rack does not belong to the selected department."
+                    )
+                })
 
         if rack and shelf:
             if shelf.rack_id != rack.id:
-                raise serializers.ValidationError(
-                    {
-                        "shelf": "Shelf does not belong to the selected rack."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "shelf": (
+                        "Shelf does not belong to the selected rack."
+                    )
+                })
+
+        if warehouse and instance:
+            if instance.company_id != warehouse.company_id:
+                raise serializers.ValidationError({
+                    "warehouse": (
+                        "Raw material and warehouse must belong to the same company."
+                    )
+                })
+
+        if department and department.warehouse_id:
+            if warehouse and department.warehouse_id != warehouse.id:
+                raise serializers.ValidationError({
+                    "department": (
+                        "Department does not belong to the selected warehouse."
+                    )
+                })
+
+        if rack and rack.warehouse_id:
+            if warehouse and rack.warehouse_id != warehouse.id:
+                raise serializers.ValidationError({
+                    "rack": (
+                        "Rack does not belong to the selected warehouse."
+                    )
+                })
 
         return attrs
+
+    def create(self, validated_data):
+        warehouse = validated_data.pop("warehouse", None)
+        department = validated_data.pop("department", None)
+        rack = validated_data.pop("rack", None)
+        shelf = validated_data.pop("shelf", None)
+
+        quantity = validated_data.pop("quantity", 0)
+        reserved_quantity = validated_data.pop("reserved_quantity", 0)
+        unit_cost = validated_data.pop("unit_cost", 0)
+        reorder_level = validated_data.pop("reorder_level", 0)
+        maximum_stock_level = validated_data.pop("maximum_stock_level", 0)
+        validated_data.pop("remarks", None)
+
+        raw_material = super().create(validated_data)
+
+        if warehouse:
+            RawMaterialWarehouseStock.objects.create(
+                raw_material=raw_material,
+                warehouse=warehouse,
+                department=department,
+                rack=rack,
+                shelf=shelf,
+                quantity=quantity,
+                reserved_quantity=reserved_quantity,
+                unit_cost=unit_cost,
+                reorder_level=reorder_level,
+                maximum_stock_level=maximum_stock_level,
+            )
+
+        return raw_material
+
+    def update(self, instance, validated_data):
+        warehouse = validated_data.pop(
+            "warehouse",
+            None,
+        )
+
+        department = validated_data.pop("department", None)
+        rack = validated_data.pop("rack", None)
+        shelf = validated_data.pop("shelf", None)
+
+        quantity = validated_data.pop("quantity", None)
+        reserved_quantity = validated_data.pop("reserved_quantity", None)
+        unit_cost = validated_data.pop("unit_cost", None)
+        reorder_level = validated_data.pop("reorder_level", None)
+        maximum_stock_level = validated_data.pop("maximum_stock_level", None)
+        validated_data.pop("remarks", None)
+
+        instance = super().update(instance, validated_data)
+
+        if warehouse is None:
+            stock = None
+        else:
+            stock = RawMaterialWarehouseStock.objects.filter(
+                raw_material=instance,
+                warehouse=warehouse,
+            ).first()
+
+        if stock:
+            if department is not None:
+                stock.department = department
+
+            if rack is not None:
+                stock.rack = rack
+
+            if shelf is not None:
+                stock.shelf = shelf
+
+            if quantity is not None:
+                stock.quantity = quantity
+
+            if reserved_quantity is not None:
+                stock.reserved_quantity = reserved_quantity
+
+            if unit_cost is not None:
+                stock.unit_cost = unit_cost
+
+            if reorder_level is not None:
+                stock.reorder_level = reorder_level
+
+            if maximum_stock_level is not None:
+                stock.maximum_stock_level = maximum_stock_level
+
+            stock.save()
+
+        elif warehouse and any(
+            value is not None
+            for value in [
+                quantity,
+                reserved_quantity,
+                unit_cost,
+                reorder_level,
+                maximum_stock_level,
+            ]
+        ):
+            RawMaterialWarehouseStock.objects.create(
+                raw_material=instance,
+                warehouse=warehouse,
+                department=department,
+                rack=rack,
+                shelf=shelf,
+                quantity=quantity if quantity is not None else 0,
+                reserved_quantity=(
+                    reserved_quantity if reserved_quantity is not None else 0
+                ),
+                unit_cost=unit_cost if unit_cost is not None else 0,
+                reorder_level=reorder_level if reorder_level is not None else 0,
+                maximum_stock_level=(
+                    maximum_stock_level
+                    if maximum_stock_level is not None
+                    else 0
+                ),
+            )
+
+        return instance
 
 class ProductRawMaterialUsageSerializer(serializers.Serializer):
     raw_material = serializers.PrimaryKeyRelatedField(

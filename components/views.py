@@ -2282,20 +2282,23 @@ class ComponentImportView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 class ComponentSerialListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serials = ComponentSerial.objects.filter(
-            company=request.user
-        ).select_related(
-            "component",
-            "warehouse",
-            "department",
-            "rack",
-            "shelf",
-            "stock_movement",
-        ).order_by("-created_at")
+        serials = (
+            ComponentSerial.objects.filter(company=request.user)
+            .select_related(
+                "component",
+                "warehouse",
+                "department",
+                "rack",
+                "shelf",
+                "stock_movement",
+            )
+            .order_by("-created_at")
+        )
 
         component_id = request.query_params.get("component")
         warehouse_id = request.query_params.get("warehouse")
@@ -2334,9 +2337,7 @@ class ComponentSerialListAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            serials = serials.filter(
-                is_active=is_active.lower() == "true"
-            )
+            serials = serials.filter(is_active=is_active.lower() == "true")
 
         if search:
             serials = serials.filter(

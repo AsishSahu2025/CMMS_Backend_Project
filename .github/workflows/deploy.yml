@@ -32,8 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check server .env exists
-        run: test -f /home/bfl/cmms/.env || (echo "Missing /home/bfl/cmms/.env"; exit 1)
+      - name: Copy server .env into workspace
+        run: |
+          SRC=/home/bfl/CMMS_PROJECT2026/CMMS_Backend_Project/.env
+          test -f "$SRC" || (echo "Missing $SRC"; exit 1)
+          cp "$SRC" .env
+          chmod 600 .env
 
       - name: Build and start
         run: docker compose up -d --build --remove-orphans

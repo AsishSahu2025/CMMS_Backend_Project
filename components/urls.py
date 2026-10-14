@@ -12,6 +12,7 @@ from .views import (
     ComponentImportView,
     ComponentListAPIView,
     ComponentRetrieveAPIView,
+    ComponentSerialListAPIView,
     ComponentStockInAPIView,
     ComponentUpdateAPIView,
     ComponentDeleteAPIView,
@@ -51,6 +52,7 @@ urlpatterns = [
     path("delete/<int:pk>/", ComponentDeleteAPIView.as_view()),
     path("import/", ComponentImportView.as_view(),),
     path("export/", ComponentExportView.as_view(),),
+    path("serials/", ComponentSerialListAPIView.as_view(),),
 
     # Component Documents
     path("document/create/", ComponentDocumentCreateAPIView.as_view()),

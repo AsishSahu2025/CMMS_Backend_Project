@@ -1,13 +1,15 @@
 from rest_framework import serializers
+from django.db import transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 from .models import (
     ComponentCategory,
     Component,
     ComponentDocument,
     ComponentWarehouseStock,
+    ComponentSerial,
     ComponentStockMovement,
 )
-
 from warehouses.models import (
     Warehouse,
     WarehouseDepartment,
@@ -20,7 +22,6 @@ from warehouses.models import (
 #                 Component Category
 # ===================================================
 class ComponentCategorySerializer(serializers.ModelSerializer):
-
     company_name = serializers.CharField(source="company.company_name", read_only=True)
 
     class Meta:
@@ -50,7 +51,6 @@ class ComponentCategorySerializer(serializers.ModelSerializer):
 #              Component Warehouse Stock
 # ===================================================
 class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
-
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
     department_name = serializers.CharField(source="department.name", read_only=True)
     rack_name = serializers.CharField(source="rack.name", read_only=True)
@@ -60,7 +60,6 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ComponentWarehouseStock
-
         fields = [
             "id",
             "component",
@@ -82,7 +81,6 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
         read_only_fields = [
             "id",
             "component",
@@ -101,7 +99,6 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
 #                    Component
 # ===================================================
 class ComponentSerializer(serializers.ModelSerializer):
-
     company_name = serializers.CharField(source="company.company_name", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
     photo = serializers.SerializerMethodField()
@@ -109,7 +106,6 @@ class ComponentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Component
-
         fields = [
             "id",
             "company",
@@ -132,7 +128,6 @@ class ComponentSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
         read_only_fields = [
             "id",
             "company",
@@ -145,35 +140,113 @@ class ComponentSerializer(serializers.ModelSerializer):
         ]
 
     def get_photo(self, obj):
-
         document = obj.documents.filter(
             document_type=ComponentDocument.DocumentType.IMAGE, is_active=True
         ).first()
-
         if document and document.document:
-
             request = self.context.get("request")
-
             if request:
                 return request.build_absolute_uri(document.document.url)
-
             return document.document.url
-
         return None
+
+    def create(self, validated_data):
+        warehouse_stocks_data = validated_data.pop("warehouse_stocks", [])
+        component = Component.objects.create(**validated_data)
+
+        for stock_data in warehouse_stocks_data:
+            ComponentWarehouseStock.objects.create(component=component, **stock_data)
+
+        return component
+
+    def update(self, instance, validated_data):
+        validated_data.pop("warehouse_stocks", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        instance.save()
+        return instance
+
+
+# ================================================================
+#               Component Serial Serializer
+# =================================================================
+class ComponentSerialSerializer(serializers.ModelSerializer):
+    component_name = serializers.CharField(
+        source="component.component_name",
+        read_only=True,
+    )
+    component_code = serializers.CharField(
+        source="component.component_code",
+        read_only=True,
+    )
+    warehouse_name = serializers.CharField(
+        source="warehouse.name",
+        read_only=True,
+    )
+    department_name = serializers.CharField(
+        source="department.name",
+        read_only=True,
+    )
+    rack_name = serializers.CharField(
+        source="rack.name",
+        read_only=True,
+    )
+    shelf_name = serializers.CharField(
+        source="shelf.name",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ComponentSerial
+        fields = [
+            "id",
+            "company",
+            "component",
+            "component_name",
+            "component_code",
+            "warehouse",
+            "warehouse_name",
+            "department",
+            "department_name",
+            "rack",
+            "rack_name",
+            "shelf",
+            "shelf_name",
+            "stock_movement",
+            "serial_number",
+            "status",
+            "batch_number",
+            "received_date",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "company",
+            "component_name",
+            "component_code",
+            "warehouse_name",
+            "department_name",
+            "rack_name",
+            "shelf_name",
+            "created_at",
+            "updated_at",
+        ]
 
 
 # ===================================================
 #                 Component Document
 # ===================================================
 class ComponentDocumentSerializer(serializers.ModelSerializer):
-
     component_name = serializers.CharField(
         source="component.component_name", read_only=True
     )
 
     class Meta:
         model = ComponentDocument
-
         fields = [
             "id",
             "component",
@@ -185,7 +258,6 @@ class ComponentDocumentSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
         read_only_fields = [
             "id",
             "component_name",
@@ -198,38 +270,29 @@ class ComponentDocumentSerializer(serializers.ModelSerializer):
 #              Component Stock Movement
 # ===================================================
 class ComponentStockMovementSerializer(serializers.ModelSerializer):
-
     company_name = serializers.CharField(source="company.company_name", read_only=True)
-
     component_name = serializers.CharField(
         source="component.component_name", read_only=True
     )
-
     component_code = serializers.CharField(
         source="component.component_code", read_only=True
     )
-
     from_warehouse_name = serializers.CharField(
         source="from_warehouse.name", read_only=True
     )
-
     from_warehouse_code = serializers.CharField(
         source="from_warehouse.code", read_only=True
     )
-
     to_warehouse_name = serializers.CharField(
         source="to_warehouse.name", read_only=True
     )
-
     to_warehouse_code = serializers.CharField(
         source="to_warehouse.code", read_only=True
     )
-
     unit_of_measure = serializers.SerializerMethodField()
 
     class Meta:
         model = ComponentStockMovement
-
         fields = [
             "id",
             "company",
@@ -252,7 +315,6 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "remarks",
             "created_at",
         ]
-
         read_only_fields = [
             "id",
             "company",
@@ -270,23 +332,76 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
         ]
 
     def get_unit_of_measure(self, obj):
-
         warehouse = obj.to_warehouse or obj.from_warehouse
-
         if not warehouse:
             return None
-
         stock = ComponentWarehouseStock.objects.filter(
             component=obj.component, warehouse=warehouse
         ).first()
-
         if stock:
             return stock.unit_of_measure
-
         return None
 
+    def create(self, validated_data):
 
+        try:
+            with transaction.atomic():
+                movement = ComponentStockMovement(**validated_data)
+                movement.save()
+                return movement
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.message_dict)
+
+
+# ===================================================
+#           Product Component Usage (consume stock)
+# ===================================================
 class ProductComponentUsageSerializer(serializers.Serializer):
     component = serializers.PrimaryKeyRelatedField(queryset=Component.objects.all())
     warehouse = serializers.PrimaryKeyRelatedField(queryset=Warehouse.objects.all())
     quantity = serializers.IntegerField(min_value=1)
+
+    def validate(self, attrs):
+        component = attrs["component"]
+        warehouse = attrs["warehouse"]
+        quantity = attrs["quantity"]
+
+        if component.company_id != warehouse.company_id:
+            raise serializers.ValidationError(
+                {
+                    "warehouse": "Warehouse must belong to the same company as the component."
+                }
+            )
+
+        stock = ComponentWarehouseStock.objects.filter(
+            component=component, warehouse=warehouse
+        ).first()
+
+        if not stock or stock.available_quantity < quantity:
+            available = stock.available_quantity if stock else 0
+            raise serializers.ValidationError(
+                {
+                    "quantity": (
+                        f"Insufficient stock. Available: {available}, "
+                        f"requested: {quantity}"
+                    )
+                }
+            )
+
+        attrs["stock"] = stock
+        return attrs
+
+    def create(self, validated_data):
+        component = validated_data["component"]
+        warehouse = validated_data["warehouse"]
+        quantity = validated_data["quantity"]
+
+        movement = ComponentStockMovement(
+            company=component.company,
+            component=component,
+            movement_type=ComponentStockMovement.MovementType.STOCK_OUT,
+            from_warehouse=warehouse,
+            quantity=quantity,
+        )
+        movement.save()
+        return movement

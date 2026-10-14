@@ -48,7 +48,7 @@ jobs:
       - name: Health check
         run: |
           for i in $(seq 1 15); do
-            if docker compose exec -T nginx wget -q -O /dev/null --header "Host: cmmsbg.bc-pl.com" http://localhost/admin/login/; then
+            if docker compose exec -T nginx wget -q -O /dev/null --header "Host: cmmsbg.bc-pl.com" http://127.0.0.1/admin/login/; then
               echo "Backend healthy"; exit 0
             fi
             echo "Waiting for backend ($i/15)..."; sleep 4

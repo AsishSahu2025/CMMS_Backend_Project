@@ -7,6 +7,7 @@ from .models import (
     RawMaterialWarehouseStock,
     RawMaterialStockMovement,
 )
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 
 class RawMaterialWarehouseStockSerializer(serializers.ModelSerializer):
@@ -18,8 +19,8 @@ class RawMaterialWarehouseStockSerializer(serializers.ModelSerializer):
     )
     warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
     department_name = serializers.CharField(source="department.name", read_only=True)
-    rack_name = serializers.CharField(source="rack.name", read_only=True)
-    shelf_name = serializers.CharField(source="shelf.name", read_only=True)
+    # rack_name = serializers.CharField(source="rack.name", read_only=True)
+    # shelf_name = serializers.CharField(source="shelf.name", read_only=True)
     available_quantity = serializers.IntegerField(read_only=True)
     is_stock_low = serializers.BooleanField(read_only=True)
 
@@ -47,10 +48,10 @@ class RawMaterialWarehouseStockSerializer(serializers.ModelSerializer):
             "warehouse_name",
             "department",
             "department_name",
-            "rack",
-            "rack_name",
-            "shelf",
-            "shelf_name",
+            # "rack",
+            # "rack_name",
+            # "shelf",
+            # "shelf_name",
             "quantity",
             "reserved_quantity",
             "unit_cost",
@@ -563,22 +564,91 @@ class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
 
 
 
+
+from rest_framework import serializers
+
+from .models import (
+    RawMaterial,
+    RawMaterialWarehouseStock,
+    RawMaterialUnit,
+    Warehouse,
+    WarehouseDepartment,
+    Rack,
+    Shelf,
+)
+
+
 class RawMaterialSerializer(serializers.ModelSerializer):
-    stock_quantity = serializers.IntegerField(read_only=True)
-    reserved_stock_quantity = serializers.IntegerField(
-        source="reserved_quantity",
-        read_only=True,
+    # Request-only fields. These are not fields on RawMaterial.
+    warehouse = serializers.PrimaryKeyRelatedField(
+        queryset=Warehouse.objects.all(),
+        required=False,
+        allow_null=True,
+        write_only=True,
     )
-    available_quantity = serializers.IntegerField(read_only=True)
+
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=WarehouseDepartment.objects.all(),
+        required=False,
+        allow_null=True,
+        write_only=True,
+    )
+
+    rack = serializers.PrimaryKeyRelatedField(
+        queryset=Rack.objects.all(),
+        required=False,
+        allow_null=True,
+        write_only=True,
+    )
+
+    shelf = serializers.PrimaryKeyRelatedField(
+        queryset=Shelf.objects.all(),
+        required=False,
+        allow_null=True,
+        write_only=True,
+    )
+
+    quantity = serializers.IntegerField(
+        required=False, min_value=0, write_only=True
+    )
+    reserved_quantity = serializers.IntegerField(
+        required=False, min_value=0, write_only=True
+    )
+    unit_cost = serializers.DecimalField(
+        required=False,
+        min_value=0,
+        max_digits=12,
+        decimal_places=2,
+        write_only=True,
+    )
+    reorder_level = serializers.IntegerField(
+        required=False, min_value=0, write_only=True
+    )
+    maximum_stock_level = serializers.IntegerField(
+        required=False, min_value=0, write_only=True
+    )
+
+    remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        write_only=True,
+    )
+    photo = serializers.ImageField(
+        required=False,
+        allow_null=True,
+    )
 
     warehouse_stocks = RawMaterialWarehouseStockSerializer(
-        many=True,
-        read_only=True,
+        many=True, read_only=True
     )
     stock_movements = RawMaterialStockMovementSerializer(
-        many=True,
-        read_only=True,
+        many=True, read_only=True
     )
+
+    stock_quantity = serializers.IntegerField(read_only=True)
+    reserved_stock_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = RawMaterial
@@ -601,6 +671,17 @@ class RawMaterialSerializer(serializers.ModelSerializer):
             "expiry_tracking",
             "minimum_stock",
             "is_active",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+            "quantity",
+            "reserved_quantity",
+            "unit_cost",
+            "reorder_level",
+            "maximum_stock_level",
+            "remarks",
+            "photo",
             "stock_quantity",
             "reserved_stock_quantity",
             "available_quantity",
@@ -622,36 +703,219 @@ class RawMaterialSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def validate_name(self, value):
-        value = value.strip()
-
-        if not value:
-            raise serializers.ValidationError(
-                "Raw material name is required."
-            )
-
+    def validate(self, attrs):
         request = self.context.get("request")
-        if not request:
-            return value
+        instance = self.instance
 
-        queryset = RawMaterial.objects.filter(
-            company=request.user,
-            name__iexact=value,
+        warehouse = attrs.get("warehouse")
+        department = attrs.get("department")
+        rack = attrs.get("rack")
+        shelf = attrs.get("shelf")
+
+        # Use the existing project's company ownership convention.
+        company = (
+            instance.company
+            if instance
+            else getattr(request, "user", None)
         )
 
-        if self.instance:
-            queryset = queryset.exclude(pk=self.instance.pk)
+        if warehouse:
+            if warehouse.company_id != getattr(company, "id", None):
+                raise serializers.ValidationError({
+                    "warehouse": "Warehouse does not belong to your company."
+                })
 
-        # Archived names still conflict with the database's unique
-        # constraint on (company, name).
-        if queryset.exists():
+        if department:
+            if not warehouse:
+                raise serializers.ValidationError({
+                    "department": "Warehouse is required with department."
+                })
+            if department.warehouse_id != warehouse.id:
+                raise serializers.ValidationError({
+                    "department": "Department does not belong to the selected warehouse."
+                })
+
+        if rack:
+            if not warehouse:
+                raise serializers.ValidationError({
+                    "rack": "Warehouse is required with rack."
+                })
+            if rack.warehouse_id != warehouse.id:
+                raise serializers.ValidationError({
+                    "rack": "Rack does not belong to the selected warehouse."
+                })
+
+        if shelf:
+            if not rack:
+                raise serializers.ValidationError({
+                    "shelf": "Rack is required with shelf."
+                })
+            if shelf.rack_id != rack.id:
+                raise serializers.ValidationError({
+                    "shelf": "Shelf does not belong to the selected rack."
+                })
+
+        quantity = attrs.get("quantity")
+        reserved = attrs.get("reserved_quantity")
+
+        if instance and warehouse:
+            stock = RawMaterialWarehouseStock.objects.filter(
+                raw_material=instance,
+                warehouse=warehouse,
+            ).first()
+
+            if stock:
+                quantity = (
+                    quantity if quantity is not None else stock.quantity
+                )
+                reserved = (
+                    reserved
+                    if reserved is not None
+                    else stock.reserved_quantity
+                )
+
+        if quantity is not None and reserved is not None:
+            if reserved > quantity:
+                raise serializers.ValidationError({
+                    "reserved_quantity":
+                        "Reserved quantity cannot be greater than quantity."
+                })
+
+        reorder = attrs.get("reorder_level")
+        maximum = attrs.get("maximum_stock_level")
+
+        if (
+            reorder is not None
+            and maximum is not None
+            and maximum > 0
+            and reorder > maximum
+        ):
+            raise serializers.ValidationError({
+                "reorder_level":
+                    "Reorder level cannot be greater than maximum stock level."
+            })
+
+        return attrs
+
+    def create(self, validated_data):
+        # These values belong to stock/individual-unit records,
+        # not to the RawMaterial master.
+        for field in (
+            "warehouse", "department", "rack", "shelf",
+            "quantity", "reserved_quantity", "unit_cost",
+            "reorder_level", "maximum_stock_level", "remarks",
+        ):
+            validated_data.pop(field, None)
+
+        try:
+            return super().create(validated_data)
+        except DjangoValidationError as exc:
             raise serializers.ValidationError(
-                "A raw material with this name already exists."
+                getattr(exc, "message_dict", {"detail": exc.messages})
             )
 
-        return value
+    def update(self, instance, validated_data):
+        # Stock and location fields are handled by the detail API.
+        for field in (
+            "warehouse", "department", "rack", "shelf",
+            "quantity", "reserved_quantity", "unit_cost",
+            "reorder_level", "maximum_stock_level", "remarks",
+        ):
+            validated_data.pop(field, None)
+
+        return super().update(instance, validated_data)
 
 
+
+
+
+# class RawMaterialSerializer(serializers.ModelSerializer):
+#     stock_quantity = serializers.IntegerField(read_only=True)
+#     reserved_stock_quantity = serializers.IntegerField(
+#         source="reserved_quantity",
+#         read_only=True,
+#     )
+#     available_quantity = serializers.IntegerField(read_only=True)
+
+#     warehouse_stocks = RawMaterialWarehouseStockSerializer(
+#         many=True,
+#         read_only=True,
+#     )
+#     stock_movements = RawMaterialStockMovementSerializer(
+#         many=True,
+#         read_only=True,
+#     )
+
+#     class Meta:
+#         model = RawMaterial
+#         fields = [
+#             "id",
+#             "company",
+#             "name",
+#             "code",
+#             "material_type",
+#             "grade",
+#             "specification",
+#             "manufacturer",
+#             "part_number",
+#             "supplier",
+#             "description",
+#             "unit",
+#             "storage_condition",
+#             "shelf_life",
+#             "batch_tracking",
+#             "expiry_tracking",
+#             "minimum_stock",
+#             "is_active",
+#             "stock_quantity",
+#             "reserved_stock_quantity",
+#             "available_quantity",
+#             "warehouse_stocks",
+#             "stock_movements",
+#             "created_at",
+#             "updated_at",
+#         ]
+#         read_only_fields = [
+#             "id",
+#             "company",
+#             "code",
+#             "stock_quantity",
+#             "reserved_stock_quantity",
+#             "available_quantity",
+#             "warehouse_stocks",
+#             "stock_movements",
+#             "created_at",
+#             "updated_at",
+#         ]
+
+#     def validate_name(self, value):
+#         value = value.strip()
+
+#         if not value:
+#             raise serializers.ValidationError(
+#                 "Raw material name is required."
+#             )
+
+#         request = self.context.get("request")
+#         if not request:
+#             return value
+
+#         queryset = RawMaterial.objects.filter(
+#             company=request.user,
+#             name__iexact=value,
+#         )
+
+#         if self.instance:
+#             queryset = queryset.exclude(pk=self.instance.pk)
+
+#         # Archived names still conflict with the database's unique
+#         # constraint on (company, name).
+#         if queryset.exists():
+#             raise serializers.ValidationError(
+#                 "A raw material with this name already exists."
+#             )
+
+#         return value
 
 
 class ProductRawMaterialUsageSerializer(serializers.Serializer):

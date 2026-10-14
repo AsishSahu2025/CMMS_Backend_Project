@@ -62,6 +62,7 @@ class WarehouseDepartmentInline(admin.TabularInline):
 @admin.register(Warehouse)
 class WarehouseAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "name",
         "code",
         "company",
@@ -213,6 +214,7 @@ class WarehouseDocumentAdmin(admin.ModelAdmin):
 @admin.register(WarehouseDepartment)
 class WarehouseDepartmentAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "name",
         "code",
         "warehouse",
@@ -243,6 +245,7 @@ class WarehouseDepartmentAdmin(admin.ModelAdmin):
 @admin.register(Rack)
 class RackAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "name",
         "code",
         "warehouse",
@@ -329,6 +332,7 @@ class RackAdmin(admin.ModelAdmin):
 @admin.register(Shelf)
 class ShelfAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "name",
         "code",
         "rack",

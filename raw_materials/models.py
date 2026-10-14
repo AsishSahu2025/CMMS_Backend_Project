@@ -289,56 +289,25 @@ class RawMaterial(models.Model):
         WOOD = "WOOD", "Wood"
         OTHER = "OTHER", "Other"
 
-    company = models.ForeignKey(
-        Company,
-        on_delete=models.CASCADE,
-        related_name="raw_materials",
-    )
-
+    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="raw_materials")
     name = models.CharField(max_length=150)
-
-    code = models.CharField(
-        max_length=50,
-        editable=False,
-        null=True,
-        blank=True,
-    )
-
-    material_type = models.CharField(
-        max_length=30,
-        choices=MaterialType.choices,
-    )
-
-    grade = models.CharField(
-        max_length=100,
-        blank=True,
-        null=True,
-    )
-
+    code = models.CharField(max_length=50,editable=False,null=True,blank=True)
+    material_type = models.CharField(max_length=30,choices=MaterialType.choices)
+    grade = models.CharField(max_length=100,blank=True,null=True)
     specification = models.TextField(blank=True, null=True)
     manufacturer = models.CharField(max_length=255, blank=True, null=True)
     part_number = models.CharField(max_length=100, blank=True, null=True)
     supplier = models.CharField(max_length=255, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-
-    unit = models.CharField(
-        max_length=20,
-        choices=UnitOfMeasure.choices,
-        default=UnitOfMeasure.PIECE,
-    )
-
-    storage_condition = models.CharField(
-        max_length=255,
-        blank=True,
-        null=True,
-    )
-
+    unit = models.CharField(max_length=20,choices=UnitOfMeasure.choices,default=UnitOfMeasure.PIECE)
+    storage_condition = models.CharField(max_length=255,blank=True,null=True)
     shelf_life = models.PositiveIntegerField(null=True, blank=True)
     batch_tracking = models.BooleanField(default=False)
     expiry_tracking = models.BooleanField(default=False)
     minimum_stock = models.PositiveIntegerField(default=0)
+    photo = models.ImageField(upload_to="raw_materials/",blank=True,null=True)
     is_active = models.BooleanField(default=True)
-
+    remarks = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -393,11 +362,22 @@ class RawMaterial(models.Model):
     def available_quantity(self):
         return self.stock_quantity - self.reserved_quantity
 
+    
     def clean(self):
         super().clean()
 
         if self.name:
             self.name = self.name.strip()
+
+            duplicate = RawMaterial.objects.filter(
+                company=self.company,
+                name__iexact=self.name,
+            ).exclude(pk=self.pk)
+
+            if duplicate.exists():
+                raise ValidationError({
+                    "name": "A raw material with this name already exists for this company."
+                })
 
         if self.material_type:
             self.material_type = self.material_type.strip()
@@ -406,6 +386,7 @@ class RawMaterial(models.Model):
             raise ValidationError({
                 "shelf_life": "Shelf life must be greater than zero."
             })
+
 
     def _generate_master_code(self):
         """

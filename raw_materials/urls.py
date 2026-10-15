@@ -11,7 +11,7 @@ from .views import (
     RawMaterialWarehouseStockDetailView,
     RawMaterialStockMovementListCreateView,
     RawMaterialStockMovementDetailView,
-    RawMaterialRestoreView
+    RawMaterialRestoreView, RawMaterialUnitListView
 )
 
 
@@ -31,5 +31,6 @@ urlpatterns = [
     path("import/", RawMaterialWarehouseStockImportView.as_view(),),
     path("export/", RawMaterialWarehouseStockExportView.as_view(),),
 
-    path('<int:pk>/restore/', RawMaterialRestoreView.as_view())
+    path("<int:pk>/restore/", RawMaterialRestoreView.as_view()),
+    path("raw-material-units/",RawMaterialUnitListView.as_view(),name="raw-material-unit-list"),
 ]

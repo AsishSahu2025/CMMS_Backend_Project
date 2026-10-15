@@ -2,6 +2,7 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from organizations.models import Company
 from warehouses.models import Warehouse, WarehouseDepartment, Rack, Shelf
+import uuid
 
 
 # class RawMaterial(models.Model):
@@ -433,6 +434,142 @@ class RawMaterial(models.Model):
 
 
 
+# class RawMaterialWarehouseStock(models.Model):
+
+#     raw_material = models.ForeignKey(
+#         RawMaterial,
+#         on_delete=models.CASCADE,
+#         related_name="warehouse_stocks",
+#     )
+
+#     warehouse = models.ForeignKey(
+#         Warehouse,
+#         on_delete=models.CASCADE,
+#         related_name="raw_material_stocks",
+#     )
+
+#     department = models.ForeignKey(
+#         WarehouseDepartment,
+#         on_delete=models.SET_NULL,
+#         null=True,
+#         blank=True,
+#         related_name="raw_material_stocks",
+#     )
+
+#     # Aggregate inventory fields. Do not create another stock
+#     # record for the same material and warehouse.
+#     quantity = models.PositiveIntegerField(default=0)
+#     reserved_quantity = models.PositiveIntegerField(default=0)
+
+#     reorder_level = models.PositiveIntegerField(default=0)
+#     maximum_stock_level = models.PositiveIntegerField(default=0)
+
+#     # Aggregate cost fields retained for existing API compatibility.
+#     unit_cost = models.DecimalField(
+#         max_digits=12,
+#         decimal_places=2,
+#         default=0,
+#     )
+
+#     total_cost = models.DecimalField(
+#         max_digits=15,
+#         decimal_places=2,
+#         default=0,
+#     )
+
+#     created_at = models.DateTimeField(auto_now_add=True)
+#     updated_at = models.DateTimeField(auto_now=True)
+
+#     class Meta:
+#         db_table = "raw_material_warehouse_stock"
+#         ordering = ["-created_at"]
+
+#         constraints = [
+#             models.UniqueConstraint(
+#                 fields=["raw_material", "warehouse"],
+#                 name="unique_raw_material_warehouse_stock",
+#             )
+#         ]
+
+#         indexes = [
+#             models.Index(fields=["raw_material"]),
+#             models.Index(fields=["warehouse"]),
+#             models.Index(fields=["department"]),
+#         ]
+
+#     def __str__(self):
+#         return f"{self.raw_material.name} - {self.warehouse.name}"
+
+#     @property
+#     def available_quantity(self):
+#         return self.quantity - self.reserved_quantity
+
+#     @property
+#     def is_stock_low(self):
+#         return self.available_quantity <= self.reorder_level
+
+#     def clean(self):
+#         super().clean()
+
+#         if self.raw_material_id and self.warehouse_id:
+#             if (
+#                 self.raw_material.company_id
+#                 != self.warehouse.company_id
+#             ):
+#                 raise ValidationError({
+#                     "warehouse": (
+#                         "Warehouse must belong to the same company "
+#                         "as the raw material."
+#                     )
+#                 })
+
+#         if self.department_id:
+#             if not self.warehouse_id:
+#                 raise ValidationError({
+#                     "warehouse": (
+#                         "Warehouse is required when department "
+#                         "is selected."
+#                     )
+#                 })
+
+#             if self.department.warehouse_id != self.warehouse_id:
+#                 raise ValidationError({
+#                     "department": (
+#                         "Department must belong to the selected warehouse."
+#                     )
+#                 })
+
+#         if self.reserved_quantity > self.quantity:
+#             raise ValidationError({
+#                 "reserved_quantity": (
+#                     "Reserved quantity cannot be greater than quantity."
+#                 )
+#             })
+
+#         if (
+#             self.maximum_stock_level
+#             and self.reorder_level > self.maximum_stock_level
+#         ):
+#             raise ValidationError({
+#                 "reorder_level": (
+#                     "Reorder level cannot be greater than "
+#                     "maximum stock level."
+#                 )
+#             })
+
+#         if self.unit_cost < 0:
+#             raise ValidationError({
+#                 "unit_cost": "Unit cost cannot be negative."
+#             })
+
+#     def save(self, *args, **kwargs):
+#         self.total_cost = self.quantity * self.unit_cost
+#         self.full_clean()
+#         super().save(*args, **kwargs)
+
+
+
+
 class RawMaterialWarehouseStock(models.Model):
 
     raw_material = models.ForeignKey(
@@ -455,15 +592,14 @@ class RawMaterialWarehouseStock(models.Model):
         related_name="raw_material_stocks",
     )
 
-    # Aggregate inventory fields. Do not create another stock
-    # record for the same material and warehouse.
+    # Aggregate inventory quantities
     quantity = models.PositiveIntegerField(default=0)
     reserved_quantity = models.PositiveIntegerField(default=0)
 
     reorder_level = models.PositiveIntegerField(default=0)
     maximum_stock_level = models.PositiveIntegerField(default=0)
 
-    # Aggregate cost fields retained for existing API compatibility.
+    # Aggregate cost fields
     unit_cost = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -497,7 +633,10 @@ class RawMaterialWarehouseStock(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.raw_material.name} - {self.warehouse.name}"
+        return (
+            f"{self.raw_material.name} - "
+            f"{self.warehouse.name}"
+        )
 
     @property
     def available_quantity(self):
@@ -567,6 +706,157 @@ class RawMaterialWarehouseStock(models.Model):
         super().save(*args, **kwargs)
 
 
+
+
+
+
+class RawMaterialReceipt(models.Model):
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="raw_material_receipts",
+    )
+
+    raw_material = models.ForeignKey(
+        RawMaterial,
+        on_delete=models.PROTECT,
+        related_name="receipts",
+    )
+
+    warehouse_stock = models.ForeignKey(
+        RawMaterialWarehouseStock,
+        on_delete=models.PROTECT,
+        related_name="receipts",
+    )
+
+    receipt_number = models.CharField(
+        max_length=50,
+        unique=True,
+        editable=False,
+    )
+
+    supplier = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+    )
+
+    po_number = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+    )
+
+    invoice_number = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+    )
+
+    batch_number = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+    )
+
+    quantity_received = models.PositiveIntegerField()
+
+    unit_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
+
+    transaction_date = models.DateField()
+
+    remarks = models.TextField(
+        blank=True,
+        null=True,
+    )
+
+    created_by = models.ForeignKey(
+        Company,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="created_raw_material_receipts",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "raw_material_receipt"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["company", "transaction_date"]),
+            models.Index(fields=["raw_material"]),
+            models.Index(fields=["warehouse_stock"]),
+            models.Index(fields=["batch_number"]),
+        ]
+
+    def clean(self):
+        super().clean()
+
+        if self.raw_material_id and self.company_id:
+            if self.raw_material.company_id != self.company_id:
+                raise ValidationError({
+                    "raw_material": (
+                        "Raw material must belong to this company."
+                    )
+                })
+
+        if self.warehouse_stock_id and self.raw_material_id:
+            if (
+                self.warehouse_stock.raw_material_id
+                != self.raw_material_id
+            ):
+                raise ValidationError({
+                    "warehouse_stock": (
+                        "Warehouse stock must belong to this material."
+                    )
+                })
+
+        if self.warehouse_stock_id and self.company_id:
+            if (
+                self.warehouse_stock.warehouse.company_id
+                != self.company_id
+            ):
+                raise ValidationError({
+                    "warehouse_stock": (
+                        "Warehouse must belong to this company."
+                    )
+                })
+
+        if self.quantity_received <= 0:
+            raise ValidationError({
+                "quantity_received": (
+                    "Received quantity must be greater than zero."
+                )
+            })
+
+        if self.unit_cost < 0:
+            raise ValidationError({
+                "unit_cost": "Unit cost cannot be negative."
+            })
+
+    def save(self, *args, **kwargs):
+        if not self.receipt_number:
+            self.receipt_number = (
+                f"RCP-{uuid.uuid4().hex[:12].upper()}"
+            )
+
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return (
+            f"{self.receipt_number} - "
+            f"{self.raw_material.name}"
+        )
+
+
+
+
+    
 
 
 from django.db import models, transaction
@@ -649,6 +939,14 @@ class RawMaterialUnit(models.Model):
         db_index=True,
     )
 
+    receipt = models.ForeignKey(
+        RawMaterialReceipt,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="units",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -728,6 +1026,21 @@ class RawMaterialUnit(models.Model):
                     "shelf": "The shelf must belong to the selected rack."
                 })
 
+        if self.receipt_id:
+            if self.receipt.raw_material_id != self.raw_material_id:
+                raise ValidationError({
+                    "receipt": (
+                        "Receipt must belong to the selected raw material."
+                    )
+                })
+
+            if self.receipt.warehouse_stock_id != self.warehouse_stock_id:
+                raise ValidationError({
+                    "receipt": (
+                        "Receipt must belong to the selected warehouse stock."
+                    )
+                })
+
     def save(self, *args, **kwargs):
         if self.unit_code:
             self.full_clean()
@@ -776,6 +1089,121 @@ class RawMaterialUnit(models.Model):
 
     def __str__(self):
         return f"{self.unit_code} - {self.raw_material.name}"
+    
+
+
+
+
+# class RawMaterialStockMovement(models.Model):
+
+#     class MovementType(models.TextChoices):
+#         TRANSFER = "TRANSFER", "Transfer"
+#         STOCK_IN = "STOCK_IN", "Stock In"
+#         STOCK_OUT = "STOCK_OUT", "Stock Out"
+#         ADJUSTMENT = "ADJUSTMENT", "Adjustment"
+
+#     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="raw_material_stock_movements")
+#     raw_material = models.ForeignKey(RawMaterial, on_delete=models.CASCADE, related_name="stock_movements")
+#     movement_type = models.CharField(max_length=20, choices=MovementType.choices)
+#     from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="raw_material_movements_from")
+#     to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="raw_material_movements_to")
+#     quantity = models.PositiveIntegerField()
+#     remarks = models.TextField(blank=True, null=True)
+#     created_at = models.DateTimeField(auto_now_add=True)
+
+#     class Meta:
+#         db_table = "raw_material_stock_movement"
+#         ordering = ["-created_at"]
+#         indexes = [
+#             models.Index(fields=["company"]),
+#             models.Index(fields=["raw_material"]),
+#             models.Index(fields=["movement_type"]),
+#             models.Index(fields=["from_warehouse"]),
+#             models.Index(fields=["to_warehouse"]),
+#             models.Index(fields=["created_at"]),
+#         ]
+
+#     def __str__(self):
+#         return f"{self.raw_material.name} - {self.movement_type} - {self.quantity}"
+
+#     def clean(self):
+#         if self.raw_material_id and self.company_id:
+#             if self.raw_material.company_id != self.company_id:
+#                 raise ValidationError({
+#                     "raw_material": "Raw material must belong to the selected company."
+#                 })
+
+#         if self.from_warehouse_id and self.company_id:
+#             if self.from_warehouse.company_id != self.company_id:
+#                 raise ValidationError({
+#                     "from_warehouse": "Source warehouse must belong to the selected company."
+#                 })
+
+#         if self.to_warehouse_id and self.company_id:
+#             if self.to_warehouse.company_id != self.company_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Destination warehouse must belong to the selected company."
+#                 })
+
+#         if self.quantity <= 0:
+#             raise ValidationError({
+#                 "quantity": "Quantity must be greater than zero."
+#             })
+
+#         if self.movement_type == self.MovementType.TRANSFER:
+#             if not self.from_warehouse_id:
+#                 raise ValidationError({
+#                     "from_warehouse": "Source warehouse is required for transfer."
+#                 })
+
+#             if not self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Destination warehouse is required for transfer."
+#                 })
+
+#             if self.from_warehouse_id == self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Source and destination warehouses must be different."
+#                 })
+
+#         elif self.movement_type == self.MovementType.STOCK_IN:
+#             if not self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Destination warehouse is required for stock in."
+#                 })
+
+#             if self.from_warehouse_id:
+#                 raise ValidationError({
+#                     "from_warehouse": "Source warehouse should not be provided for stock in."
+#                 })
+
+#         elif self.movement_type == self.MovementType.STOCK_OUT:
+#             if not self.from_warehouse_id:
+#                 raise ValidationError({
+#                     "from_warehouse": "Source warehouse is required for stock out."
+#                 })
+
+#             if self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Destination warehouse should not be provided for stock out."
+#                 })
+
+#         elif self.movement_type == self.MovementType.ADJUSTMENT:
+#             if not self.from_warehouse_id and not self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "from_warehouse": "Source or destination warehouse is required for adjustment."
+#                 })
+
+#             if self.from_warehouse_id and self.to_warehouse_id:
+#                 raise ValidationError({
+#                     "to_warehouse": "Adjustment cannot have both source and destination warehouses."
+#                 })
+
+#     def save(self, *args, **kwargs):
+#         self.full_clean()
+#         super().save(*args, **kwargs)
+
+
 
 
 
@@ -788,11 +1216,47 @@ class RawMaterialStockMovement(models.Model):
         STOCK_OUT = "STOCK_OUT", "Stock Out"
         ADJUSTMENT = "ADJUSTMENT", "Adjustment"
 
-    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="raw_material_stock_movements")
-    raw_material = models.ForeignKey(RawMaterial, on_delete=models.CASCADE, related_name="stock_movements")
-    movement_type = models.CharField(max_length=20, choices=MovementType.choices)
-    from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="raw_material_movements_from")
-    to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="raw_material_movements_to")
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="raw_material_stock_movements",
+    )
+    raw_material = models.ForeignKey(
+        RawMaterial,
+        on_delete=models.CASCADE,
+        related_name="stock_movements",
+    )
+    unit = models.ForeignKey(
+        "RawMaterialUnit",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
+
+    movement_type = models.CharField(
+        max_length=20,
+        choices=MovementType.choices,
+    )
+    from_warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="raw_material_movements_from",
+    )
+    to_warehouse = models.ForeignKey(
+        Warehouse,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="raw_material_movements_to",
+    )
+    supplier = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True,
+    )
     quantity = models.PositiveIntegerField()
     remarks = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -810,25 +1274,45 @@ class RawMaterialStockMovement(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.raw_material.name} - {self.movement_type} - {self.quantity}"
+        return (
+            f"{self.raw_material.name} - "
+            f"{self.movement_type} - {self.quantity}"
+        )
 
     def clean(self):
+        super().clean()
+
         if self.raw_material_id and self.company_id:
             if self.raw_material.company_id != self.company_id:
                 raise ValidationError({
-                    "raw_material": "Raw material must belong to the selected company."
+                    "raw_material":
+                        "Raw material must belong to the selected company."
+                })
+
+        if self.unit_id and self.raw_material_id:
+            if self.unit.raw_material_id != self.raw_material_id:
+                raise ValidationError({
+                    "unit": "Unit must belong to the selected raw material."
+                })
+
+        if self.unit_id and self.company_id:
+            if self.unit.raw_material.company_id != self.company_id:
+                raise ValidationError({
+                    "unit": "Unit must belong to the selected company."
                 })
 
         if self.from_warehouse_id and self.company_id:
             if self.from_warehouse.company_id != self.company_id:
                 raise ValidationError({
-                    "from_warehouse": "Source warehouse must belong to the selected company."
+                    "from_warehouse":
+                        "Source warehouse must belong to the selected company."
                 })
 
         if self.to_warehouse_id and self.company_id:
             if self.to_warehouse.company_id != self.company_id:
                 raise ValidationError({
-                    "to_warehouse": "Destination warehouse must belong to the selected company."
+                    "to_warehouse":
+                        "Destination warehouse must belong to the selected company."
                 })
 
         if self.quantity <= 0:
@@ -839,50 +1323,71 @@ class RawMaterialStockMovement(models.Model):
         if self.movement_type == self.MovementType.TRANSFER:
             if not self.from_warehouse_id:
                 raise ValidationError({
-                    "from_warehouse": "Source warehouse is required for transfer."
+                    "from_warehouse":
+                        "Source warehouse is required for transfer."
                 })
 
             if not self.to_warehouse_id:
                 raise ValidationError({
-                    "to_warehouse": "Destination warehouse is required for transfer."
+                    "to_warehouse":
+                        "Destination warehouse is required for transfer."
                 })
 
             if self.from_warehouse_id == self.to_warehouse_id:
                 raise ValidationError({
-                    "to_warehouse": "Source and destination warehouses must be different."
+                    "to_warehouse":
+                        "Source and destination warehouses must be different."
+                })
+
+            if self.supplier:
+                raise ValidationError({
+                    "supplier":
+                        "Supplier should not be provided for internal transfers."
                 })
 
         elif self.movement_type == self.MovementType.STOCK_IN:
             if not self.to_warehouse_id:
                 raise ValidationError({
-                    "to_warehouse": "Destination warehouse is required for stock in."
+                    "to_warehouse":
+                        "Destination warehouse is required for stock in."
                 })
 
             if self.from_warehouse_id:
                 raise ValidationError({
-                    "from_warehouse": "Source warehouse should not be provided for stock in."
+                    "from_warehouse":
+                        "Source warehouse should not be provided for stock in."
                 })
 
         elif self.movement_type == self.MovementType.STOCK_OUT:
             if not self.from_warehouse_id:
                 raise ValidationError({
-                    "from_warehouse": "Source warehouse is required for stock out."
+                    "from_warehouse":
+                        "Source warehouse is required for stock out."
                 })
 
             if self.to_warehouse_id:
                 raise ValidationError({
-                    "to_warehouse": "Destination warehouse should not be provided for stock out."
+                    "to_warehouse":
+                        "Destination warehouse should not be provided for stock out."
+                })
+
+            if self.supplier:
+                raise ValidationError({
+                    "supplier":
+                        "Supplier should not be provided for stock out."
                 })
 
         elif self.movement_type == self.MovementType.ADJUSTMENT:
             if not self.from_warehouse_id and not self.to_warehouse_id:
                 raise ValidationError({
-                    "from_warehouse": "Source or destination warehouse is required for adjustment."
+                    "from_warehouse":
+                        "Source or destination warehouse is required for adjustment."
                 })
 
             if self.from_warehouse_id and self.to_warehouse_id:
                 raise ValidationError({
-                    "to_warehouse": "Adjustment cannot have both source and destination warehouses."
+                    "to_warehouse":
+                        "Adjustment cannot have both source and destination warehouses."
                 })
 
     def save(self, *args, **kwargs):

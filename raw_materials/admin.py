@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import RawMaterial, RawMaterialWarehouseStock, RawMaterialStockMovement, RawMaterialUnit
+from .models import RawMaterial, RawMaterialWarehouseStock, RawMaterialStockMovement, RawMaterialUnit, RawMaterialReceipt
 
 
 @admin.register(RawMaterial)
@@ -15,6 +15,7 @@ class RawMaterialAdmin(admin.ModelAdmin):
         "stock_quantity",
         "available_quantity",
         "photo",
+        "remarks",
         "is_active",
         "created_at",
     )
@@ -131,3 +132,9 @@ class RawMaterialStockMovementAdmin(admin.ModelAdmin):
 @admin.register(RawMaterialUnit)
 class RawMaterialUnitAdmin(admin.ModelAdmin):
     list_display = ("id","unit_code","quantity","shelf","rack","quantity_unit","unit_cost","status","raw_material","warehouse_stock","created_at","updated_at")
+
+
+
+@admin.register(RawMaterialReceipt)
+class RawMaterialReceipt(admin.ModelAdmin):
+    list_display = ("id","receipt_number","raw_material","warehouse_stock","company","supplier","quantity_received","created_by")

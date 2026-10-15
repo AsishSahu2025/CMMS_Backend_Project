@@ -632,7 +632,6 @@ class RawMaterialSerializer(serializers.ModelSerializer):
         required=False,
         allow_blank=True,
         allow_null=True,
-        write_only=True,
     )
     photo = serializers.ImageField(
         required=False,
@@ -803,7 +802,7 @@ class RawMaterialSerializer(serializers.ModelSerializer):
         for field in (
             "warehouse", "department", "rack", "shelf",
             "quantity", "reserved_quantity", "unit_cost",
-            "reorder_level", "maximum_stock_level", "remarks",
+            "reorder_level", "maximum_stock_level",
         ):
             validated_data.pop(field, None)
 
@@ -819,7 +818,7 @@ class RawMaterialSerializer(serializers.ModelSerializer):
         for field in (
             "warehouse", "department", "rack", "shelf",
             "quantity", "reserved_quantity", "unit_cost",
-            "reorder_level", "maximum_stock_level", "remarks",
+            "reorder_level", "maximum_stock_level",
         ):
             validated_data.pop(field, None)
 
@@ -1217,3 +1216,81 @@ class RawMaterialStockOutSerializer(serializers.ModelSerializer):
     def get_shelf_name(self, obj):
         stock = self.get_stock(obj)
         return stock.shelf.name if stock and stock.shelf else None
+
+
+
+
+
+from rest_framework import serializers
+
+
+class RawMaterialUnitSerializer(serializers.ModelSerializer):
+    raw_material_name = serializers.CharField(
+        source="raw_material.name",
+        read_only=True,
+    )
+    raw_material_code = serializers.CharField(
+        source="raw_material.code",
+        read_only=True,
+    )
+    warehouse_id = serializers.IntegerField(
+        source="warehouse_stock.warehouse_id",
+        read_only=True,
+        allow_null=True,
+    )
+    warehouse_name = serializers.CharField(
+        source="warehouse_stock.warehouse.name",
+        read_only=True,
+        allow_null=True,
+    )
+    department_name = serializers.CharField(
+        source="warehouse_stock.department.name",
+        read_only=True,
+        allow_null=True,
+    )
+    rack_name = serializers.CharField(
+        source="rack.name",
+        read_only=True,
+        allow_null=True,
+    )
+    shelf_name = serializers.CharField(
+        source="shelf.name",
+        read_only=True,
+        allow_null=True,
+    )
+    receipt_number = serializers.CharField(
+        source="receipt.receipt_number",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = RawMaterialUnit
+        fields = [
+            "id",
+            "unit_code",
+            "raw_material",
+            "raw_material_name",
+            "raw_material_code",
+            "warehouse_stock",
+            "warehouse_id",
+            "warehouse_name",
+            "department_name",
+            "rack",
+            "rack_name",
+            "shelf",
+            "shelf_name",
+            "quantity",
+            "quantity_unit",
+            "unit_cost",
+            "status",
+            "receipt",
+            "receipt_number",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "unit_code",
+            "created_at",
+            "updated_at",
+        ]

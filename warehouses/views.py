@@ -241,6 +241,72 @@ class WarehouseTypeDetailView(APIView):
 
 
 # ==========================================================
+#                  WAREHOUSE TYPE DELETED LIST
+# ==========================================================
+class WarehouseTypeDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = WarehouseType.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("name")
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search) | Q(description__icontains=search)
+            )
+
+        serializer = WarehouseTypeSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted warehouse types retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                  WAREHOUSE TYPE RESTORE
+# ==========================================================
+class WarehouseTypeRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = WarehouseType.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except WarehouseType.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted warehouse type not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse type restored successfully.",
+                "data": WarehouseTypeSerializer(obj, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
 #                  WAREHOUSE LIST / CREATE
 # ==========================================================
 class WarehouseListCreateView(APIView):
@@ -489,6 +555,91 @@ class WarehouseDetailView(APIView):
 
 
 # ==========================================================
+#                  WAREHOUSE DELETED LIST
+# ==========================================================
+class WarehouseDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            Warehouse.objects.filter(
+                company=request.user,
+                is_active=False,
+            )
+            .select_related("company", "warehouse_type")
+            .order_by("-created_at")
+        )
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(address__icontains=search)
+                | Q(city__icontains=search)
+                | Q(district__icontains=search)
+                | Q(state__icontains=search)
+                | Q(pin_code__icontains=search)
+                | Q(manager_name__icontains=search)
+            )
+
+        warehouse_type = request.query_params.get("warehouse_type")
+        if warehouse_type:
+            queryset = queryset.filter(warehouse_type_id=warehouse_type)
+
+        warehouse_status = request.query_params.get("status")
+        if warehouse_status:
+            queryset = queryset.filter(status=warehouse_status)
+
+        serializer = WarehouseSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted warehouses retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                  WAREHOUSE RESTORE
+# ==========================================================
+class WarehouseRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = Warehouse.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except Warehouse.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted warehouse not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse restored successfully.",
+                "data": WarehouseSerializer(obj, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
 #                WAREHOUSE DOCUMENT LIST / CREATE
 # ==========================================================
 class WarehouseDocumentListCreateView(APIView):
@@ -609,9 +760,7 @@ class WarehouseDocumentDetailView(APIView):
 
     def get_object(self, request, pk):
         try:
-            return WarehouseDocument.objects.select_related(
-                "warehouse"
-            ).get(
+            return WarehouseDocument.objects.select_related("warehouse").get(
                 pk=pk,
                 warehouse__company=request.user,
                 is_active=True,
@@ -750,6 +899,80 @@ class WarehouseDocumentDetailView(APIView):
 
 
 # ==========================================================
+#           WAREHOUSE DOCUMENT DELETED LIST
+# ==========================================================
+class WarehouseDocumentDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            WarehouseDocument.objects.filter(
+                warehouse__company=request.user,
+                is_active=False,
+            )
+            .select_related("warehouse")
+            .order_by("-created_at")
+        )
+
+        warehouse_id = request.query_params.get("warehouse")
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
+
+        document_type = request.query_params.get("document_type")
+        if document_type:
+            queryset = queryset.filter(document_type=document_type)
+
+        serializer = WarehouseDocumentSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted warehouse documents retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#           WAREHOUSE DOCUMENT RESTORE
+# ==========================================================
+class WarehouseDocumentRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = WarehouseDocument.objects.get(
+                pk=pk,
+                warehouse__company=request.user,
+                is_active=False,
+            )
+        except WarehouseDocument.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted warehouse document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse document restored successfully.",
+                "data": WarehouseDocumentSerializer(
+                    obj, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
 #          WAREHOUSE DEPARTMENT / ZONE LIST / CREATE
 # ==========================================================
 class WarehouseDepartmentListCreateView(APIView):
@@ -874,9 +1097,7 @@ class WarehouseDepartmentDetailView(APIView):
 
     def get_object(self, request, pk):
         try:
-            return WarehouseDepartment.objects.select_related(
-                "warehouse"
-            ).get(
+            return WarehouseDepartment.objects.select_related("warehouse").get(
                 pk=pk,
                 warehouse__company=request.user,
                 is_active=True,
@@ -1014,9 +1235,9 @@ class WarehouseDepartmentDetailView(APIView):
         )
 
 
-# =========================================================
+# ==========================================================
 #         WAREHOUSE DEPARTMENT LIST BY WAREHOUSE
-# =========================================================
+# ==========================================================
 class WarehouseDepartmentListView(APIView):
 
     permission_classes = [IsAuthenticated]
@@ -1053,6 +1274,84 @@ class WarehouseDepartmentListView(APIView):
                 "success": True,
                 "message": "Warehouse department list retrieved successfully.",
                 "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#          WAREHOUSE DEPARTMENT DELETED LIST
+# ==========================================================
+class WarehouseDepartmentDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            WarehouseDepartment.objects.filter(
+                warehouse__company=request.user,
+                is_active=False,
+            )
+            .select_related("warehouse")
+            .order_by("name")
+        )
+
+        warehouse_id = request.query_params.get("warehouse")
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        serializer = WarehouseDepartmentSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted warehouse departments retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#          WAREHOUSE DEPARTMENT RESTORE
+# ==========================================================
+class WarehouseDepartmentRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = WarehouseDepartment.objects.get(
+                pk=pk,
+                warehouse__company=request.user,
+                is_active=False,
+            )
+        except WarehouseDepartment.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted warehouse department not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse department restored successfully.",
+                "data": WarehouseDepartmentSerializer(
+                    obj, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -1337,6 +1636,84 @@ class RackDetailView(APIView):
 
 
 # ==========================================================
+#                     RACK DELETED LIST
+# ==========================================================
+class RackDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            Rack.objects.filter(
+                company=request.user,
+                is_active=False,
+            )
+            .select_related("company", "warehouse", "department")
+            .order_by("warehouse", "name")
+        )
+
+        warehouse_id = request.query_params.get("warehouse")
+        if warehouse_id:
+            queryset = queryset.filter(warehouse_id=warehouse_id)
+
+        department_id = request.query_params.get("department")
+        if department_id:
+            queryset = queryset.filter(department_id=department_id)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        serializer = RackSerializer(queryset, many=True, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted racks retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                     RACK RESTORE
+# ==========================================================
+class RackRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = Rack.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except Rack.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted rack not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Rack restored successfully.",
+                "data": RackSerializer(obj, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
 #                     SHELF LIST / CREATE
 # ==========================================================
 class ShelfListCreateView(APIView):
@@ -1607,6 +1984,80 @@ class ShelfDetailView(APIView):
             {
                 "success": True,
                 "message": "Shelf deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                     SHELF DELETED LIST
+# ==========================================================
+class ShelfDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = (
+            Shelf.objects.filter(
+                company=request.user,
+                is_active=False,
+            )
+            .select_related("company", "rack", "rack__warehouse")
+            .order_by("rack", "name")
+        )
+
+        rack_id = request.query_params.get("rack")
+        if rack_id:
+            queryset = queryset.filter(rack_id=rack_id)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        serializer = ShelfSerializer(queryset, many=True, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted shelves retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+#                     SHELF RESTORE
+# ==========================================================
+class ShelfRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            obj = Shelf.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except Shelf.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted shelf not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Shelf restored successfully.",
+                "data": ShelfSerializer(obj, context={"request": request}).data,
             },
             status=status.HTTP_200_OK,
         )

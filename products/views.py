@@ -4,7 +4,7 @@ from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
-from rest_framework import request, status
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -321,7 +321,6 @@ class ProductDetailView(APIView):
     def patch(self, request, pk):
         product = self.get_object(request, pk)
 
-        # Product name validation
         if "name" in request.data:
             name = request.data.get("name")
 
@@ -334,7 +333,6 @@ class ProductDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate product name validation
             if (
                 Product.objects.filter(
                     company=request.user,
@@ -402,10 +400,7 @@ class ProductDetailView(APIView):
 
     def delete(self, request, pk):
         product = get_object_or_404(
-            Product,
-            id=pk,
-            company=request.user,
-            is_active=True
+            Product, id=pk, company=request.user, is_active=True
         )
 
         product.is_active = False
@@ -430,24 +425,27 @@ class ProductExportView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        products = Product.objects.filter(
-            company=request.user,
-            is_active=True,
-        ).select_related("product_category").prefetch_related(
-            "warehouse_stocks__warehouse",
-            "warehouse_stocks__department",
-            "warehouse_stocks__rack",
-            "warehouse_stocks__shelf",
-        ).order_by("-created_at")
+        products = (
+            Product.objects.filter(
+                company=request.user,
+                is_active=True,
+            )
+            .select_related("product_category")
+            .prefetch_related(
+                "warehouse_stocks__warehouse",
+                "warehouse_stocks__department",
+                "warehouse_stocks__rack",
+                "warehouse_stocks__shelf",
+            )
+            .order_by("-created_at")
+        )
 
         status_value = request.query_params.get("status")
         product_status = request.query_params.get("product_status")
         search = request.query_params.get("search")
 
         if status_value:
-            valid_statuses = [
-                choice[0] for choice in Product.STATUS_CHOICES
-            ]
+            valid_statuses = [choice[0] for choice in Product.STATUS_CHOICES]
 
             if status_value not in valid_statuses:
                 return Response(
@@ -462,8 +460,7 @@ class ProductExportView(APIView):
 
         if product_status:
             valid_product_statuses = [
-                choice[0]
-                for choice in Product.PRODUCT_STATUS_CHOICES
+                choice[0] for choice in Product.PRODUCT_STATUS_CHOICES
             ]
 
             if product_status not in valid_product_statuses:
@@ -475,9 +472,7 @@ class ProductExportView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            products = products.filter(
-                product_status=product_status
-            )
+            products = products.filter(product_status=product_status)
 
         if search:
             search = search.strip()
@@ -501,62 +496,60 @@ class ProductExportView(APIView):
         products = products.distinct()
 
         response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = (
-            'attachment; filename="products.csv"'
-        )
+        response["Content-Disposition"] = 'attachment; filename="products.csv"'
 
         writer = csv.writer(response)
 
-        writer.writerow([
-            "ID",
-            "Product Code",
-            "Name",
-            "Category",
-            "Description",
-            "Serial Number",
-            "Product Version",
-            "BOM Version",
-            "Lifecycle Stage",
-            "Current TRL",
-            "Target TRL",
-            "Project Name",
-            "Lead Engineer",
-            "Design Owner",
-            "Start Date",
-            "Target Date",
-            "Status",
-            "Product Status",
-            "Model Number",
-            "Part Number",
-            "Firmware Version",
-            "Hardware Version",
-            "Processor",
-            "Memory",
-            "Storage",
-            "Power Supply",
-            "Connectivity",
-            "Interfaces",
-            "Enclosure Type",
-            "Dimensions",
-            "SKU",
-            "QR Code",
-            "Expire Date",
-            "Warehouse",
-            "Department",
-            "Rack",
-            "Shelf",
-            "Stock Quantity",
-            "Reserved Quantity",
-            "Available Quantity",
-            "Is Active",
-            "Created At",
-            "Updated At",
-        ])
+        writer.writerow(
+            [
+                "ID",
+                "Product Code",
+                "Name",
+                "Category",
+                "Description",
+                "Serial Number",
+                "Product Version",
+                "BOM Version",
+                "Lifecycle Stage",
+                "Current TRL",
+                "Target TRL",
+                "Project Name",
+                "Lead Engineer",
+                "Design Owner",
+                "Start Date",
+                "Target Date",
+                "Status",
+                "Product Status",
+                "Model Number",
+                "Part Number",
+                "Firmware Version",
+                "Hardware Version",
+                "Processor",
+                "Memory",
+                "Storage",
+                "Power Supply",
+                "Connectivity",
+                "Interfaces",
+                "Enclosure Type",
+                "Dimensions",
+                "SKU",
+                "QR Code",
+                "Expire Date",
+                "Warehouse",
+                "Department",
+                "Rack",
+                "Shelf",
+                "Stock Quantity",
+                "Reserved Quantity",
+                "Available Quantity",
+                "Is Active",
+                "Created At",
+                "Updated At",
+            ]
+        )
 
         for product in products:
-            warehouse_stocks = product.warehouse_stocks.filter(
-                is_active=True
-            )
+            warehouse_stocks = product.warehouse_stocks.filter(is_active=True)
 
             base_data = [
                 product.id,
@@ -601,15 +594,12 @@ class ProductExportView(APIView):
             if warehouse_stocks.exists():
                 for stock in warehouse_stocks:
                     writer.writerow(
-                        base_data + [
-                            stock.warehouse.name
-                            if stock.warehouse else "",
-                            stock.department.name
-                            if stock.department else "",
-                            stock.rack.name
-                            if stock.rack else "",
-                            stock.shelf.name
-                            if stock.shelf else "",
+                        base_data
+                        + [
+                            stock.warehouse.name if stock.warehouse else "",
+                            stock.department.name if stock.department else "",
+                            stock.rack.name if stock.rack else "",
+                            stock.shelf.name if stock.shelf else "",
                             stock.quantity,
                             stock.reserved_quantity,
                             stock.available_quantity,
@@ -620,7 +610,8 @@ class ProductExportView(APIView):
                     )
             else:
                 writer.writerow(
-                    base_data + [
+                    base_data
+                    + [
                         "",
                         "",
                         "",
@@ -664,9 +655,7 @@ class ProductCategoryListCreateView(APIView):
                 )
 
             if search:
-                categories = categories.filter(
-                    category_name__icontains=search
-                )
+                categories = categories.filter(category_name__icontains=search)
 
         serializer = ProductCategorySerializer(
             categories,
@@ -685,7 +674,6 @@ class ProductCategoryListCreateView(APIView):
 
     def post(self, request):
 
-        # Category name validation
         category_name = request.data.get("category_name")
 
         if category_name is None or not str(category_name).strip():
@@ -699,7 +687,6 @@ class ProductCategoryListCreateView(APIView):
 
         category_name = str(category_name).strip()
 
-        # Duplicate category validation
         if ProductCategory.objects.filter(
             company=request.user,
             category_name__iexact=category_name,
@@ -773,7 +760,6 @@ class ProductCategoryDetailView(APIView):
     def put(self, request, category_id):
         category = self.get_object(request, category_id)
 
-        # Category name validation
         if "category_name" in request.data:
             category_name = request.data.get("category_name")
 
@@ -788,7 +774,6 @@ class ProductCategoryDetailView(APIView):
 
             category_name = str(category_name).strip()
 
-            # Duplicate category validation
             if (
                 ProductCategory.objects.filter(
                     company=request.user,
@@ -832,7 +817,6 @@ class ProductCategoryDetailView(APIView):
     def patch(self, request, category_id):
         category = self.get_object(request, category_id)
 
-        # Category name validation
         if "category_name" in request.data:
             category_name = request.data.get("category_name")
 
@@ -847,7 +831,6 @@ class ProductCategoryDetailView(APIView):
 
             category_name = str(category_name).strip()
 
-            # Duplicate category validation
             if (
                 ProductCategory.objects.filter(
                     company=request.user,
@@ -892,10 +875,7 @@ class ProductCategoryDetailView(APIView):
 
     def delete(self, request, category_id):
         category = get_object_or_404(
-            ProductCategory,
-            id=category_id,
-            company=request.user,
-            is_active=True
+            ProductCategory, id=category_id, company=request.user, is_active=True
         )
 
         category.is_active = False
@@ -914,8 +894,6 @@ class ProductCategoryDetailView(APIView):
 # =====================================================
 #                 PRODUCT COMPONENT
 # =====================================================
-
-
 class ProductComponentListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -955,9 +933,7 @@ class ProductComponentListCreateView(APIView):
         )
 
         if category_id:
-            components = components.filter(
-                component__category_id=category_id
-            )
+            components = components.filter(component__category_id=category_id)
 
         serializer = ProductComponentSerializer(
             components,
@@ -1004,7 +980,6 @@ class ProductComponentListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Active checks first
             if not product.is_active:
                 return Response(
                     {
@@ -1023,7 +998,6 @@ class ProductComponentListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate check
             if ProductComponent.objects.filter(
                 product=product,
                 component=component,
@@ -1109,10 +1083,7 @@ class ProductComponentDetailView(APIView):
             product = serializer.validated_data["product"]
             selected_component = serializer.validated_data["component"]
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1133,11 +1104,15 @@ class ProductComponentDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if ProductComponent.objects.filter(
-                product=product,
-                component=selected_component,
-                is_active=True,
-            ).exclude(id=component.id).exists():
+            if (
+                ProductComponent.objects.filter(
+                    product=product,
+                    component=selected_component,
+                    is_active=True,
+                )
+                .exclude(id=component.id)
+                .exists()
+            ):
                 return Response(
                     {
                         "success": False,
@@ -1187,17 +1162,12 @@ class ProductComponentDetailView(APIView):
         )
 
         if serializer.is_valid():
-            product = serializer.validated_data.get(
-                "product", component.product
-            )
+            product = serializer.validated_data.get("product", component.product)
             selected_component = serializer.validated_data.get(
                 "component", component.component
             )
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1218,11 +1188,15 @@ class ProductComponentDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if ProductComponent.objects.filter(
-                product=product,
-                component=selected_component,
-                is_active=True,
-            ).exclude(id=component.id).exists():
+            if (
+                ProductComponent.objects.filter(
+                    product=product,
+                    component=selected_component,
+                    is_active=True,
+                )
+                .exclude(id=component.id)
+                .exists()
+            ):
                 return Response(
                     {
                         "success": False,
@@ -1266,9 +1240,7 @@ class ProductComponentDetailView(APIView):
         component = self.get_object(request, component_id)
 
         component.is_active = False
-        component.save(
-            update_fields=["is_active", "updated_at"]
-        )
+        component.save(update_fields=["is_active", "updated_at"])
 
         return Response(
             {
@@ -1283,8 +1255,6 @@ class ProductComponentDetailView(APIView):
 # =====================================================
 #                PRODUCT RAW MATERIAL
 # =====================================================
-
-
 class ProductRawMaterialListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1303,7 +1273,6 @@ class ProductRawMaterialListCreateView(APIView):
         product = request.query_params.get("product")
         raw_material = request.query_params.get("raw_material")
 
-        # Product filter validation
         if product:
             if not Product.objects.filter(
                 id=product,
@@ -1320,7 +1289,6 @@ class ProductRawMaterialListCreateView(APIView):
 
             raw_materials = raw_materials.filter(product_id=product)
 
-        # Raw material filter validation
         if raw_material:
             if not RawMaterial.objects.filter(
                 id=raw_material,
@@ -1335,9 +1303,7 @@ class ProductRawMaterialListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            raw_materials = raw_materials.filter(
-                raw_material_id=raw_material
-            )
+            raw_materials = raw_materials.filter(raw_material_id=raw_material)
 
         serializer = ProductRawMaterialSerializer(
             raw_materials,
@@ -1378,7 +1344,6 @@ class ProductRawMaterialListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Active checks first
             if not product.is_active:
                 return Response(
                     {
@@ -1397,7 +1362,6 @@ class ProductRawMaterialListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Duplicate check
             if ProductRawMaterial.objects.filter(
                 product=product,
                 raw_material=raw_material,
@@ -1483,10 +1447,7 @@ class ProductRawMaterialDetailView(APIView):
             product = serializer.validated_data["product"]
             selected_raw_material = serializer.validated_data["raw_material"]
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1507,11 +1468,15 @@ class ProductRawMaterialDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if ProductRawMaterial.objects.filter(
-                product=product,
-                raw_material=selected_raw_material,
-                is_active=True,
-            ).exclude(id=raw_material.id).exists():
+            if (
+                ProductRawMaterial.objects.filter(
+                    product=product,
+                    raw_material=selected_raw_material,
+                    is_active=True,
+                )
+                .exclude(id=raw_material.id)
+                .exists()
+            ):
                 return Response(
                     {
                         "success": False,
@@ -1561,17 +1526,12 @@ class ProductRawMaterialDetailView(APIView):
         )
 
         if serializer.is_valid():
-            product = serializer.validated_data.get(
-                "product", raw_material.product
-            )
+            product = serializer.validated_data.get("product", raw_material.product)
             selected_raw_material = serializer.validated_data.get(
                 "raw_material", raw_material.raw_material
             )
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1592,11 +1552,15 @@ class ProductRawMaterialDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if ProductRawMaterial.objects.filter(
-                product=product,
-                raw_material=selected_raw_material,
-                is_active=True,
-            ).exclude(id=raw_material.id).exists():
+            if (
+                ProductRawMaterial.objects.filter(
+                    product=product,
+                    raw_material=selected_raw_material,
+                    is_active=True,
+                )
+                .exclude(id=raw_material.id)
+                .exists()
+            ):
                 return Response(
                     {
                         "success": False,
@@ -1640,9 +1604,7 @@ class ProductRawMaterialDetailView(APIView):
         raw_material = self.get_object(request, raw_material_id)
 
         raw_material.is_active = False
-        raw_material.save(
-            update_fields=["is_active", "updated_at"]
-        )
+        raw_material.save(update_fields=["is_active", "updated_at"])
 
         return Response(
             {
@@ -1668,15 +1630,9 @@ class ProductWarehouseStockListCreateView(APIView):
                 is_active=True,
                 warehouse__is_active=True,
             )
-            .filter(
-                Q(department__isnull=True) | Q(department__is_active=True)
-            )
-            .filter(
-                Q(rack__isnull=True) | Q(rack__is_active=True)
-            )
-            .filter(
-                Q(shelf__isnull=True) | Q(shelf__is_active=True)
-            )
+            .filter(Q(department__isnull=True) | Q(department__is_active=True))
+            .filter(Q(rack__isnull=True) | Q(rack__is_active=True))
+            .filter(Q(shelf__isnull=True) | Q(shelf__is_active=True))
             .select_related(
                 "product",
                 "warehouse",
@@ -1880,10 +1836,10 @@ class ProductWarehouseStockListCreateView(APIView):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+
 # =====================================================
 #               PRODUCT WAREHOUSE STOCK DETAIL
 # =====================================================
-
 class ProductWarehouseStockDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1919,10 +1875,7 @@ class ProductWarehouseStockDetailView(APIView):
             product = serializer.validated_data["product"]
             warehouse = serializer.validated_data["warehouse"]
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -1931,10 +1884,7 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if (
-                warehouse.company_id != request.user.id
-                or not warehouse.is_active
-            ):
+            if warehouse.company_id != request.user.id or not warehouse.is_active:
                 return Response(
                     {
                         "success": False,
@@ -2026,10 +1976,7 @@ class ProductWarehouseStockDetailView(APIView):
             product = serializer.validated_data.get("product", stock.product)
             warehouse = serializer.validated_data.get("warehouse", stock.warehouse)
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -2038,10 +1985,7 @@ class ProductWarehouseStockDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if (
-                warehouse.company_id != request.user.id
-                or not warehouse.is_active
-            ):
+            if warehouse.company_id != request.user.id or not warehouse.is_active:
                 return Response(
                     {
                         "success": False,
@@ -2209,7 +2153,6 @@ class ProductStockMovementListView(APIView):
 # =====================================================
 #                   PRODUCT DOCUMENT
 # =====================================================
-
 class ProductDocumentListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2283,7 +2226,7 @@ class ProductDocumentListCreateView(APIView):
                         "success": False,
                         "message": "Invalid or inactive product.",
                     },
-                    status=status.HTTP_400_BAD_REQUEST, 
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             document = serializer.save()
@@ -2353,14 +2296,9 @@ class ProductDocumentDetailView(APIView):
         )
 
         if serializer.is_valid():
-            product = serializer.validated_data.get(
-                "product", document.product
-            )
+            product = serializer.validated_data.get("product", document.product)
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -2405,14 +2343,9 @@ class ProductDocumentDetailView(APIView):
         )
 
         if serializer.is_valid():
-            product = serializer.validated_data.get(
-                "product", document.product
-            )
+            product = serializer.validated_data.get("product", document.product)
 
-            if (
-                product.company_id != request.user.id
-                or not product.is_active
-            ):
+            if product.company_id != request.user.id or not product.is_active:
                 return Response(
                     {
                         "success": False,
@@ -2450,15 +2383,444 @@ class ProductDocumentDetailView(APIView):
         document = self.get_object(request, document_id)
 
         document.is_active = False
-        document.save(
-            update_fields=["is_active", "updated_at"]
-        )
+        document.save(update_fields=["is_active", "updated_at"])
 
         return Response(
             {
                 "success": True,
                 "message": "Product document deleted successfully.",
                 "data": None,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =====================================================
+#               SOFT-DELETED LIST + RESTORE
+# =====================================================
+
+
+# ------------------ PRODUCT ------------------
+class ProductDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        products = (
+            Product.objects.filter(
+                company=request.user,
+                is_active=False,
+            )
+            .select_related("product_category")
+            .order_by("-created_at")
+        )
+
+        status_value = request.query_params.get("status")
+        product_status = request.query_params.get("product_status")
+        search = request.query_params.get("search")
+
+        if status_value:
+            valid_statuses = [choice[0] for choice in Product.STATUS_CHOICES]
+            if status_value not in valid_statuses:
+                return Response(
+                    {"success": False, "message": "Invalid status value."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            products = products.filter(status=status_value)
+
+        if product_status:
+            valid_product_statuses = [
+                choice[0] for choice in Product.PRODUCT_STATUS_CHOICES
+            ]
+            if product_status not in valid_product_statuses:
+                return Response(
+                    {"success": False, "message": "Invalid product_status value."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            products = products.filter(product_status=product_status)
+
+        if search:
+            search = search.strip()
+            if len(search) > 100:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Search value cannot exceed 100 characters.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if search:
+                products = products.filter(
+                    Q(name__icontains=search)
+                    | Q(product_code__icontains=search)
+                    | Q(sku__icontains=search)
+                )
+
+        serializer = ProductListSerializer(
+            products, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted products retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            product = Product.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except Product.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        product.is_active = True
+        product.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductDetailSerializer(product, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Product restored successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ------------------ PRODUCT CATEGORY ------------------
+class ProductCategoryDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        categories = ProductCategory.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("-created_at")
+
+        search = request.query_params.get("search")
+        if search:
+            search = search.strip()
+            if len(search) > 100:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Search value cannot exceed 100 characters.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if search:
+                categories = categories.filter(category_name__icontains=search)
+
+        serializer = ProductCategorySerializer(
+            categories, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted product categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductCategoryRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, category_id):
+        try:
+            category = ProductCategory.objects.get(
+                id=category_id,
+                company=request.user,
+                is_active=False,
+            )
+        except ProductCategory.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product category not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        category.is_active = True
+        category.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductCategorySerializer(category, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Product category restored successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ------------------ PRODUCT COMPONENT ------------------
+class ProductComponentDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        product_id = request.query_params.get("product")
+
+        components = (
+            ProductComponent.objects.filter(
+                product__company=request.user,
+                is_active=False,
+            )
+            .select_related("product", "component", "component__category")
+            .order_by("-id")
+        )
+
+        if product_id:
+            components = components.filter(product_id=product_id)
+
+        serializer = ProductComponentSerializer(components, many=True)
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted product components retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductComponentRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, component_id):
+        try:
+            component = ProductComponent.objects.get(
+                id=component_id,
+                product__company=request.user,
+                is_active=False,
+            )
+        except ProductComponent.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product component not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        component.is_active = True
+        component.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductComponentSerializer(component)
+        return Response(
+            {
+                "success": True,
+                "message": "Product component restored successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ------------------ PRODUCT RAW MATERIAL ------------------
+class ProductRawMaterialDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        raw_materials = (
+            ProductRawMaterial.objects.filter(
+                product__company=request.user,
+                is_active=False,
+            )
+            .select_related("product", "raw_material")
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        if product:
+            raw_materials = raw_materials.filter(product_id=product)
+
+        serializer = ProductRawMaterialSerializer(raw_materials, many=True)
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted product raw materials retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductRawMaterialRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, raw_material_id):
+        try:
+            obj = ProductRawMaterial.objects.get(
+                id=raw_material_id,
+                product__company=request.user,
+                is_active=False,
+            )
+        except ProductRawMaterial.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product raw material not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        obj.is_active = True
+        obj.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductRawMaterialSerializer(obj)
+        return Response(
+            {
+                "success": True,
+                "message": "Product raw material restored successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ------------------ PRODUCT WAREHOUSE STOCK ------------------
+class ProductWarehouseStockDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        stocks = (
+            ProductWarehouseStock.objects.filter(
+                product__company=request.user,
+                is_active=False,
+            )
+            .select_related("product", "warehouse", "department", "rack", "shelf")
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        warehouse = request.query_params.get("warehouse")
+
+        if product:
+            stocks = stocks.filter(product_id=product)
+        if warehouse:
+            stocks = stocks.filter(warehouse_id=warehouse)
+
+        serializer = ProductWarehouseStockSerializer(stocks, many=True)
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted product warehouse stocks retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductWarehouseStockRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, stock_id):
+        try:
+            stock = ProductWarehouseStock.objects.get(
+                id=stock_id,
+                product__company=request.user,
+                is_active=False,
+            )
+        except ProductWarehouseStock.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product warehouse stock not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        stock.is_active = True
+        stock.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductWarehouseStockSerializer(stock)
+        return Response(
+            {
+                "success": True,
+                "message": "Product warehouse stock restored successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ------------------ PRODUCT DOCUMENT ------------------
+class ProductDocumentDeletedListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        documents = (
+            ProductDocument.objects.filter(
+                product__company=request.user,
+                is_active=False,
+            )
+            .select_related("product")
+            .order_by("-created_at")
+        )
+
+        product = request.query_params.get("product")
+        if product:
+            documents = documents.filter(product_id=product)
+
+        serializer = ProductDocumentSerializer(
+            documents, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted product documents retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductDocumentRestoreView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, document_id):
+        try:
+            document = ProductDocument.objects.get(
+                id=document_id,
+                product__company=request.user,
+                is_active=False,
+            )
+        except ProductDocument.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted product document not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        document.is_active = True
+        document.save(update_fields=["is_active", "updated_at"])
+
+        serializer = ProductDocumentSerializer(document, context={"request": request})
+        return Response(
+            {
+                "success": True,
+                "message": "Product document restored successfully.",
+                "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )

@@ -7,7 +7,7 @@ from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.generics import get_object_or_404
+from rest_framework.generics import ValidationError, get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
 
 from organizations.authentication import CustomJWTAuthentication
@@ -80,7 +80,9 @@ class ComponentCategoryListAPIView(BaseAPIView):
 
     def get(self, request):
 
-        queryset = ComponentCategory.objects.filter(company=request.user)
+        queryset = ComponentCategory.objects.filter(
+            company=request.user, is_active=True
+        )
 
         is_active = request.query_params.get("is_active")
 
@@ -250,21 +252,87 @@ class ComponentCategoryUpdateAPIView(BaseAPIView):
 class ComponentCategoryDeleteAPIView(BaseAPIView):
 
     def delete(self, request, pk):
-
         category = get_object_or_404(
             ComponentCategory,
             pk=pk,
             company=request.user,
+            is_active=True,
         )
-
-        category_name = category.name
-
-        category.delete()
+        category.is_active = False
+        category.save(update_fields=["is_active"])
 
         return Response(
             {
                 "success": True,
-                "message": f"Component category '{category_name}' deleted successfully.",
+                "message": f"Component category '{category.name}' deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY DELETED LIST
+# ===============================================================
+class ComponentCategoryDeletedListAPIView(BaseAPIView):
+
+    def get(self, request):
+        queryset = ComponentCategory.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("name")
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        serializer = ComponentCategorySerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted component categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY RESTORE
+# ===============================================================
+class ComponentCategoryRestoreAPIView(BaseAPIView):
+
+    def post(self, request, pk):
+        try:
+            category = ComponentCategory.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except ComponentCategory.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted component category not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        category.is_active = True
+        category.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category restored successfully.",
+                "data": ComponentCategorySerializer(
+                    category, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -387,7 +455,7 @@ class ComponentListAPIView(BaseAPIView):
     def get(self, request):
 
         queryset = (
-            Component.objects.filter(company=request.user)
+            Component.objects.filter(company=request.user, is_active=True)
             .select_related(
                 "company",
                 "category",
@@ -506,6 +574,7 @@ class ComponentRetrieveAPIView(BaseAPIView):
             ),
             pk=pk,
             company=request.user,
+            is_active=True,
         )
 
         serializer = ComponentSerializer(
@@ -518,6 +587,106 @@ class ComponentRetrieveAPIView(BaseAPIView):
                 "success": True,
                 "message": "Component retrieved successfully.",
                 "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT DETAIL
+# ===============================================================
+class ComponentDetailAPIView(BaseAPIView):
+
+    def get(self, request, pk):
+        component = get_object_or_404(
+            Component.objects.select_related("company", "category").prefetch_related(
+                "documents",
+                "warehouse_stocks",
+                "warehouse_stocks__warehouse",
+                "warehouse_stocks__department",
+                "warehouse_stocks__rack",
+                "warehouse_stocks__shelf",
+            ),
+            pk=pk,
+            company=request.user,
+            is_active=True,
+        )
+
+        # ---------- Warehouse stocks ----------
+        stocks = component.warehouse_stocks.all()
+        stock_serializer = ComponentWarehouseStockSerializer(
+            stocks, many=True, context={"request": request}
+        )
+
+        total_stock = sum(s.quantity for s in stocks)
+        total_reserved = sum(s.reserved_quantity for s in stocks)
+        total_available = total_stock - total_reserved
+        warehouse_count = stocks.count()
+
+        in_transit = 0
+
+        # ---------- Recent transactions (last 10) ----------
+        recent_movements = (
+            ComponentStockMovement.objects.filter(
+                company=request.user,
+                component=component,
+            )
+            .select_related("from_warehouse", "to_warehouse")
+            .order_by("-transaction_date", "-id")[:10]
+        )
+
+        movement_serializer = ComponentStockMovementSerializer(
+            recent_movements, many=True, context={"request": request}
+        )
+
+        # ---------- Photo ----------
+        photo = None
+        image_doc = component.documents.filter(
+            document_type=ComponentDocument.DocumentType.IMAGE,
+            is_active=True,
+        ).first()
+        if image_doc and image_doc.document:
+            photo = request.build_absolute_uri(image_doc.document.url)
+
+        # ---------- response ----------
+        data = {
+            "id": component.id,
+            "component_name": component.component_name,
+            "component_code": component.component_code,
+            "status": component.status,
+            "is_active": component.is_active,
+            "category": component.category_id,
+            "category_name": component.category.name if component.category else None,
+            "part_number": component.part_number,
+            "manufacturer": component.manufacturer,
+            "model_number": component.model_number,
+            "device": component.device,
+            "description": component.description,
+            "target_spec_rating": component.target_spec_rating,
+            "responsible_engineer": component.responsible_engineer,
+            "photo": photo,
+            "created_at": component.created_at,
+            "updated_at": component.updated_at,
+            # Summary cards
+            "summary": {
+                "total_stock": total_stock,
+                "warehouses": warehouse_count,
+                "in_stock": total_available,
+                "in_transit": in_transit,
+                "allocated_on_hold": total_reserved,
+                "unit_of_measure": stocks[0].unit_of_measure if stocks else "Nos",
+            },
+            # Warehouse-wise stock table
+            "warehouse_stocks": stock_serializer.data,
+            # Recent transactions
+            "recent_transactions": movement_serializer.data,
+        }
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component detail retrieved successfully.",
+                "data": data,
             },
             status=status.HTTP_200_OK,
         )
@@ -751,16 +920,336 @@ class ComponentDeleteAPIView(BaseAPIView):
             Component,
             pk=pk,
             company=request.user,
+            is_active=True,
         )
 
         component_name = component.component_name
-
-        component.delete()
+        component.is_active = False
+        component.save(update_fields=["is_active"])
 
         return Response(
             {
                 "success": True,
                 "message": f"Component '{component_name}' deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY DELETED LIST
+# ===============================================================
+class ComponentDeletedListAPIView(BaseAPIView):
+
+    def get(self, request):
+        queryset = Component.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("component_name")
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        serializer = ComponentSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted component categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY RESTORE
+# ===============================================================
+class ComponentRestoreAPIView(BaseAPIView):
+
+    def post(self, request, pk):
+        try:
+            category = Component.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except Component.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted component category not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        category.is_active = True
+        category.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category restored successfully.",
+                "data": ComponentSerializer(
+                    category, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT WAREHOUSE-WISE STOCK EXPORT
+# ===============================================================
+
+
+class ComponentWarehouseStockExportAPIView(BaseAPIView):
+
+    def get(self, request, component_id):
+        stocks = ComponentWarehouseStock.objects.filter(
+            component_id=component_id,
+            component__company=request.user,
+        ).select_related(
+            "component",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+        )
+
+        if not stocks.exists():
+            return Response(
+                {
+                    "success": False,
+                    "message": f"Warehouse stock for component id {component_id} does not exist.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Warehouse_Stock"
+
+        headers = [
+            "#",
+            "Component Code",
+            "Component Name",
+            "Warehouse",
+            "Warehouse Code",
+            "Location",
+            "Department",
+            "Rack",
+            "Shelf",
+            "Available Qty",
+            "Allocated Qty",
+            "Total Qty",
+            "Unit of Measure",
+            "Status",
+            "Reorder Level",
+            "Max Stock Level",
+        ]
+        sheet.append(headers)
+
+        for index, stock in enumerate(stocks, start=1):
+            available = stock.available_quantity
+            status_text = "In Stock" if available > 0 else "Out of Stock"
+
+            location_parts = []
+            if stock.rack:
+                location_parts.append(stock.rack.name)
+            if stock.shelf:
+                location_parts.append(stock.shelf.name)
+
+            location = "-".join(location_parts) if location_parts else "-"
+
+            sheet.append(
+                [
+                    index,
+                    stock.component.component_code,
+                    stock.component.component_name,
+                    stock.warehouse.name if stock.warehouse else "",
+                    stock.warehouse.code if stock.warehouse else "",
+                    location,
+                    stock.department.name if stock.department else "",
+                    stock.rack.name if stock.rack else "",
+                    stock.shelf.name if stock.shelf else "",
+                    available,
+                    stock.reserved_quantity,
+                    stock.quantity,
+                    stock.get_unit_of_measure_display(),
+                    status_text,
+                    stock.reorder_level,
+                    stock.maximum_stock_level,
+                ]
+            )
+
+        for column in sheet.columns:
+            max_length = 0
+            column_letter = column[0].column_letter
+
+            for cell in column:
+                if cell.value is not None:
+                    max_length = max(max_length, len(str(cell.value)))
+
+            sheet.column_dimensions[column_letter].width = min(max_length + 2, 35)
+
+        component = stocks.first().component
+        safe_code = (component.component_code or f"Component_{component_id}").replace(
+            "/", "-"
+        )
+
+        filename = f"{safe_code}_Warehouse_Stock.xlsx"
+
+        response = HttpResponse(
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+
+        workbook.save(response)
+        return response
+
+
+# ===========================================================================
+#           COMPONENT TRANSFER FROM ONE WAREHOUSE TO ANOTHER
+# ===========================================================================
+class ComponentTransferAPIView(BaseAPIView):
+
+    @transaction.atomic
+    def post(self, request):
+        component_id = request.data.get("component")
+        from_warehouse_id = request.data.get("from_warehouse")
+        to_warehouse_id = request.data.get("to_warehouse")
+        quantity = request.data.get("quantity")
+        remarks = request.data.get("remarks", "")
+
+        if not all([component_id, from_warehouse_id, to_warehouse_id, quantity]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "component, from_warehouse, to_warehouse and quantity are required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            quantity = int(quantity)
+            if quantity <= 0:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Quantity must be a positive integer.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        component = get_object_or_404(Component, pk=component_id, company=request.user)
+        from_warehouse = get_object_or_404(
+            Warehouse, pk=from_warehouse_id, company=request.user
+        )
+        to_warehouse = get_object_or_404(
+            Warehouse, pk=to_warehouse_id, company=request.user
+        )
+
+        if from_warehouse.id == to_warehouse.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Source and destination warehouse cannot be the same.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            movement = ComponentStockMovement(
+                company=request.user,
+                component=component,
+                movement_type=ComponentStockMovement.MovementType.TRANSFER,
+                from_warehouse=from_warehouse,
+                to_warehouse=to_warehouse,
+                quantity=quantity,
+                remarks=remarks
+                or f"Transferred from {from_warehouse.name} to {to_warehouse.name}",
+            )
+            movement.save()
+        except ValidationError as e:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Transfer failed.",
+                    "errors": getattr(e, "message_dict", str(e)),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Successfully transferred {quantity} Nos from {from_warehouse.name} to {to_warehouse.name}.",
+                "data": ComponentStockMovementSerializer(
+                    movement, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# ===============================================================
+# COMPONENT WAREHOUSE WISE STOCK (with Search)
+# ===============================================================
+class ComponentWarehouseWiseStockAPIView(BaseAPIView):
+
+    def get(self, request, pk):
+        component = get_object_or_404(
+            Component,
+            pk=pk,
+            company=request.user,
+        )
+
+        stocks = ComponentWarehouseStock.objects.filter(
+            component=component,
+            warehouse__company=request.user,
+            is_active=True,
+        ).select_related(
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
+        )
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            stocks = stocks.filter(
+                Q(warehouse__name__icontains=search)
+                | Q(warehouse__code__icontains=search)
+                | Q(department__name__icontains=search)
+                | Q(rack__name__icontains=search)
+                | Q(shelf__name__icontains=search)
+            )
+
+        department = request.query_params.get("department")
+        if department:
+            stocks = stocks.filter(department_id=department)
+
+        stocks = stocks.order_by("warehouse__name")
+
+        serializer = ComponentWarehouseStockSerializer(
+            stocks, many=True, context={"request": request}
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Warehouse wise stock retrieved successfully.",
+                "count": stocks.count(),
+                "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
@@ -827,7 +1316,9 @@ class ComponentDocumentListAPIView(BaseAPIView):
     def get(self, request):
 
         queryset = ComponentDocument.objects.filter(
-            component__company=request.user
+            component__company=request.user,
+            is_active=True,
+            component__is_active=True,
         ).select_related(
             "component",
         )
@@ -992,15 +1483,85 @@ class ComponentDocumentDeleteAPIView(BaseAPIView):
         document = get_object_or_404(
             ComponentDocument,
             pk=pk,
-            component__company=request.user,
+            company=request.user,
+            is_active=True,
         )
 
-        document.delete()
+        document.is_active = False
+        document.save(update_fields=["is_active"])
 
         return Response(
             {
                 "success": True,
                 "message": "Component document deleted successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY DELETED LIST
+# ===============================================================
+class ComponentDocumentDeletedListAPIView(BaseAPIView):
+
+    def get(self, request):
+        queryset = ComponentDocument.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("name")
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        serializer = ComponentDocumentSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted component categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY RESTORE
+# ===============================================================
+class ComponentDocumentRestoreAPIView(BaseAPIView):
+
+    def post(self, request, pk):
+        try:
+            category = ComponentDocument.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except ComponentDocument.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted component category not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        category.is_active = True
+        category.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category restored successfully.",
+                "data": ComponentDocumentSerializer(
+                    category, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -1107,6 +1668,9 @@ class ComponentWarehouseStockListAPIView(BaseAPIView):
         queryset = ComponentWarehouseStock.objects.filter(
             component__company=request.user,
             warehouse__company=request.user,
+            is_active=True,
+            component__is_active=True,
+            warehouse__is_active=True,
         ).select_related(
             "component",
             "warehouse",
@@ -1176,23 +1740,42 @@ class ComponentWarehouseStockListAPIView(BaseAPIView):
 
 class ComponentWarehouseStockRetrieveAPIView(BaseAPIView):
 
-    def get(self, request, pk):
-
-        stock = get_object_or_404(
-            ComponentWarehouseStock.objects.select_related(
-                "component",
-                "warehouse",
-                "department",
-                "rack",
-                "shelf",
-            ),
-            pk=pk,
+    def get(self, request):
+        stocks = ComponentWarehouseStock.objects.filter(
             component__company=request.user,
             warehouse__company=request.user,
+            is_active=True,
+        ).select_related(
+            "component",
+            "warehouse",
+            "department",
+            "rack",
+            "shelf",
         )
 
+        component_id = request.query_params.get("component_id")
+        if component_id:
+            stocks = stocks.filter(component_id=component_id)
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            stocks = stocks.filter(
+                Q(warehouse__name__icontains=search)
+                | Q(warehouse__code__icontains=search)
+                | Q(department__name__icontains=search)
+                | Q(rack__name__icontains=search)
+                | Q(shelf__name__icontains=search)
+            )
+
+        department = request.query_params.get("department")
+        if department:
+            stocks = stocks.filter(department_id=department)
+
+        stocks = stocks.order_by("warehouse__name")
+
         serializer = ComponentWarehouseStockSerializer(
-            stock,
+            stocks,
+            many=True,
             context={"request": request},
         )
 
@@ -1200,6 +1783,7 @@ class ComponentWarehouseStockRetrieveAPIView(BaseAPIView):
             {
                 "success": True,
                 "message": "Component warehouse stock retrieved successfully.",
+                "count": stocks.count(),
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -1285,9 +1869,12 @@ class ComponentWarehouseStockDeleteAPIView(BaseAPIView):
             pk=pk,
             component__company=request.user,
             warehouse__company=request.user,
+            company=request.user,
+            is_active=True,
         )
 
-        stock.delete()
+        stock.is_active = False
+        stock.save(update_fields=["is_active"])
 
         return Response(
             {
@@ -1585,6 +2172,74 @@ class ComponentStockMovementRetrieveAPIView(BaseAPIView):
                 "success": True,
                 "message": "Component stock movement retrieved successfully.",
                 "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY DELETED LIST
+# ===============================================================
+class ComponentWarehouseStockDeletedListAPIView(BaseAPIView):
+
+    def get(self, request):
+        queryset = ComponentWarehouseStock.objects.filter(
+            company=request.user,
+            is_active=False,
+        ).order_by("name")
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search)
+                | models.Q(code__icontains=search)
+                | models.Q(description__icontains=search)
+            )
+
+        serializer = ComponentWarehouseStockSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return Response(
+            {
+                "success": True,
+                "message": "Soft-deleted component categories retrieved successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ===============================================================
+# COMPONENT CATEGORY RESTORE
+# ===============================================================
+class ComponentWarehouseStockRestoreAPIView(BaseAPIView):
+
+    def post(self, request, pk):
+        try:
+            category = ComponentWarehouseStock.objects.get(
+                pk=pk,
+                company=request.user,
+                is_active=False,
+            )
+        except ComponentWarehouseStock.DoesNotExist:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Soft-deleted component category not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        category.is_active = True
+        category.save(update_fields=["is_active"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Component category restored successfully.",
+                "data": ComponentWarehouseStockSerializer(
+                    category, context={"request": request}
+                ).data,
             },
             status=status.HTTP_200_OK,
         )

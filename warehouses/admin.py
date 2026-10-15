@@ -16,7 +16,7 @@ from .models import (
 # ==========================================================
 @admin.register(WarehouseType)
 class WarehouseTypeAdmin(admin.ModelAdmin):
-    list_display = ("name", "company", "is_active", "created_at", "updated_at")
+    list_display = ("id", "name", "company", "is_active", "created_at", "updated_at")
     list_filter = ("is_active", "company", "created_at")
     search_fields = ("name", "description", "company__name")
     list_editable = ("is_active",)

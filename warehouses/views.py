@@ -63,6 +63,7 @@ class WarehouseTypeListCreateView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    
     def post(self, request):
         serializer = WarehouseTypeSerializer(
             data=request.data,
@@ -70,7 +71,24 @@ class WarehouseTypeListCreateView(APIView):
         )
 
         if serializer.is_valid():
-            warehouse_type = serializer.save(company=request.user.company)
+            name = serializer.validated_data.get("name", "").strip()
+
+            duplicate_exists = WarehouseType.objects.filter(
+                company=request.user,
+                name__iexact=name,
+            ).exists()
+
+            if duplicate_exists:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "This warehouse type already exists.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            warehouse_type = serializer.save(company=request.user)
 
             return Response(
                 {
@@ -92,6 +110,7 @@ class WarehouseTypeListCreateView(APIView):
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
+
 
 
 # ==========================================================
@@ -156,7 +175,7 @@ class WarehouseTypeDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user.company)
+            serializer.save(company=request.user)
 
             return Response(
                 {
@@ -196,7 +215,7 @@ class WarehouseTypeDetailView(APIView):
         )
 
         if serializer.is_valid():
-            serializer.save(company=request.user.company)
+            serializer.save(company=request.user)
 
             return Response(
                 {

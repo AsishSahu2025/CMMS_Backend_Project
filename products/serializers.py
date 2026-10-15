@@ -58,6 +58,7 @@ class ProductWarehouseStockSerializer(serializers.ModelSerializer):
     shelf_name = serializers.CharField(source="shelf.name", read_only=True)
     available_quantity = serializers.IntegerField(read_only=True)
 
+    
     class Meta:
         model = ProductWarehouseStock
         fields = [
@@ -76,7 +77,6 @@ class ProductWarehouseStockSerializer(serializers.ModelSerializer):
             "quantity",
             "reserved_quantity",
             "available_quantity",
-            "is_active",
             "created_at",
             "updated_at",
         ]
@@ -92,6 +92,7 @@ class ProductWarehouseStockSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
         # Note: "product" is intentionally writable so nested create/update works
 
     def validate_quantity(self, value):

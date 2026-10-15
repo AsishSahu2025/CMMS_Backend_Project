@@ -139,6 +139,7 @@ class ComponentDocumentAdmin(admin.ModelAdmin):
 @admin.register(ComponentWarehouseStock)
 class ComponentWarehouseStockAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "component",
         "warehouse",
         "quantity",
@@ -150,6 +151,7 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
         "department",
         "rack",
         "shelf",
+        "is_active",
     )
     list_filter = (
         "unit_of_measure",

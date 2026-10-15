@@ -194,7 +194,8 @@ class ComponentWarehouseStock(models.Model):
     reserved_quantity = models.PositiveIntegerField(default=0)
     reorder_level = models.PositiveIntegerField(default=0)
     maximum_stock_level = models.PositiveIntegerField(default=0)
-
+    
+    is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

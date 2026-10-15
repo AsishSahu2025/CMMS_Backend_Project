@@ -78,6 +78,7 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
             "maximum_stock_level",
             "available_quantity",
             "is_stock_low",
+            "is_active",
             "created_at",
             "updated_at",
         ]
@@ -92,6 +93,7 @@ class ComponentWarehouseStockSerializer(serializers.ModelSerializer):
             "is_stock_low",
             "created_at",
             "updated_at",
+            "is_active",
         ]
 
 

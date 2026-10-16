@@ -98,9 +98,10 @@ class RawMaterialWarehouseStockAdmin(admin.ModelAdmin):
 
 
 @admin.register(RawMaterialStockMovement)
-class RawMaterialStockMovementAdmin(admin.ModelAdmin):
+class Rawtransaction_numberMaterialStockMovementAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "transaction_number",
         "company",
         "raw_material",
         "movement_type",

@@ -6,6 +6,7 @@ from .models import (
     RawMaterial,
     RawMaterialWarehouseStock,
     RawMaterialStockMovement,
+    RawMaterialDocument
 )
 from django.core.exceptions import ValidationError as DjangoValidationError
 
@@ -131,44 +132,156 @@ class RawMaterialWarehouseStockSerializer(serializers.ModelSerializer):
         return attrs
 
 
+# class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
+#     company_name = serializers.CharField(source="company.company_name", read_only=True)
+#     raw_material_name = serializers.CharField(
+#         source="raw_material.name", read_only=True
+#     )
+#     raw_material_code = serializers.CharField(
+#         source="raw_material.code", read_only=True
+#     )
+#     from_warehouse_name = serializers.CharField(
+#         source="from_warehouse.name", read_only=True
+#     )
+#     to_warehouse_name = serializers.CharField(
+#         source="to_warehouse.name", read_only=True
+#     )
+
+#     class Meta:
+#         model = RawMaterialStockMovement
+#         fields = [
+#             "id",
+#             "company",
+#             "company_name",
+#             "raw_material",
+#             "raw_material_name",
+#             "raw_material_code",
+#             "movement_type",
+#             "from_warehouse",
+#             "from_warehouse_name",
+#             "to_warehouse",
+#             "to_warehouse_name",
+#             "quantity",
+#             "remarks",
+#             "created_at",
+#         ]
+#         read_only_fields = [
+#             "id",
+#             "company",
+#             "created_at",
+#         ]
+
+
+
+
+
+from rest_framework import serializers
+
+from .models import RawMaterialStockMovement
+
+
+# class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
+#     supplier_name = serializers.CharField(
+#         source="supplier.name",
+#         read_only=True,
+#         default=None,
+#     )
+#     from_warehouse_name = serializers.CharField(
+#         source="from_warehouse.name",
+#         read_only=True,
+#         default=None,
+#     )
+#     to_warehouse_name = serializers.CharField(
+#         source="to_warehouse.name",
+#         read_only=True,
+#         default=None,
+#     )
+#     raw_material_name = serializers.CharField(
+#         source="raw_material.name",
+#         read_only=True,
+#     )
+
+#     class Meta:
+#         model = RawMaterialStockMovement
+#         fields = [
+#             "id",
+#             "transaction_number",
+#             "raw_material",
+#             "raw_material_name",
+#             "movement_type",
+#             "status",
+#             "supplier",
+#             "supplier_name",
+#             "from_warehouse",
+#             "from_warehouse_name",
+#             "to_warehouse",
+#             "to_warehouse_name",
+#             "po_number",
+#             "invoice_number",
+#             "batch_number",
+#             "transaction_date",
+#             "quantity",
+#             "unit_cost",
+#             "remarks",
+#             "document",
+#             "created_at",
+#             "updated_at",
+#         ]
+#         read_only_fields = fields
+
+
+from rest_framework import serializers
+from .models import RawMaterialStockMovement
+
+
 class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
-    company_name = serializers.CharField(source="company.company_name", read_only=True)
     raw_material_name = serializers.CharField(
-        source="raw_material.name", read_only=True
+        source="raw_material.name",
+        read_only=True,
     )
-    raw_material_code = serializers.CharField(
-        source="raw_material.code", read_only=True
-    )
-    from_warehouse_name = serializers.CharField(
-        source="from_warehouse.name", read_only=True
-    )
-    to_warehouse_name = serializers.CharField(
-        source="to_warehouse.name", read_only=True
-    )
+
+    supplier_name = serializers.SerializerMethodField()
+    from_warehouse_name = serializers.SerializerMethodField()
+    to_warehouse_name = serializers.SerializerMethodField()
 
     class Meta:
         model = RawMaterialStockMovement
         fields = [
             "id",
+            "transaction_number",
             "company",
-            "company_name",
             "raw_material",
             "raw_material_name",
-            "raw_material_code",
             "movement_type",
+            "status",
+            "supplier",
+            "supplier_name",
             "from_warehouse",
             "from_warehouse_name",
             "to_warehouse",
             "to_warehouse_name",
+            "po_number",
+            "invoice_number",
+            "batch_number",
+            "transaction_date",
             "quantity",
+            "unit_cost",
             "remarks",
+            "document",
             "created_at",
+            "updated_at",
         ]
-        read_only_fields = [
-            "id",
-            "company",
-            "created_at",
-        ]
+        read_only_fields = fields
+
+    def get_supplier_name(self, obj):
+        return str(obj.supplier) if obj.supplier else None
+
+    def get_from_warehouse_name(self, obj):
+        return str(obj.from_warehouse) if obj.from_warehouse else None
+
+    def get_to_warehouse_name(self, obj):
+        return str(obj.to_warehouse) if obj.to_warehouse else None
+
 
 
 # class RawMaterialSerializer(serializers.ModelSerializer):
@@ -562,6 +675,38 @@ class RawMaterialStockMovementSerializer(serializers.ModelSerializer):
 
 
 
+class RawMaterialDocumentSerializer(serializers.ModelSerializer):
+    document_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RawMaterialDocument
+        fields = [
+            "id",
+            "raw_material",
+            "document_type",
+            "document",
+            "document_url",
+            "title",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "raw_material",
+            "document_url",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_document_url(self, obj):
+        if not obj.document:
+            return None
+
+        request = self.context.get("request")
+        url = obj.document.url
+
+        return request.build_absolute_uri(url) if request else url
 
 
 
@@ -644,6 +789,10 @@ class RawMaterialSerializer(serializers.ModelSerializer):
     stock_movements = RawMaterialStockMovementSerializer(
         many=True, read_only=True
     )
+    documents = RawMaterialDocumentSerializer(
+        many=True,
+        read_only=True,
+    )
 
     stock_quantity = serializers.IntegerField(read_only=True)
     reserved_stock_quantity = serializers.IntegerField(read_only=True)
@@ -686,6 +835,7 @@ class RawMaterialSerializer(serializers.ModelSerializer):
             "available_quantity",
             "warehouse_stocks",
             "stock_movements",
+            "documents",
             "created_at",
             "updated_at",
         ]
@@ -1294,3 +1444,73 @@ class RawMaterialUnitSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+
+
+
+from rest_framework import serializers
+
+
+class GoodsReceiptRequestSerializer(serializers.Serializer):
+    supplier_id = serializers.IntegerField(min_value=1)
+
+    po_number = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+    )
+    invoice_number = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+    )
+    batch_number = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+    )
+
+    transaction_date = serializers.DateField()
+
+    quantity = serializers.IntegerField(min_value=1)
+    unit = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=50,
+    )
+    unit_cost = serializers.DecimalField(
+        required=False,
+        min_value=0,
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
+
+    department_id = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        allow_null=True,
+    )
+    
+    rack_id = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        allow_null=True,
+    )
+    shelf_id = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        allow_null=True,
+    )
+    bin_id = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        allow_null=True,
+    )
+
+    remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )

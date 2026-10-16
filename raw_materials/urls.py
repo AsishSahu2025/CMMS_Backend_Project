@@ -10,8 +10,8 @@ from .views import (
     RawMaterialWarehouseStockListCreateView,
     RawMaterialWarehouseStockDetailView,
     RawMaterialStockMovementListCreateView,
-    RawMaterialStockMovementDetailView,
-    RawMaterialRestoreView, RawMaterialUnitListView
+    RawMaterialRestoreView, RawMaterialUnitListView,
+    GoodsReceiptCreateView, RawMaterialMovementListView
 )
 
 
@@ -23,7 +23,7 @@ urlpatterns = [
     path("stocks/<int:pk>/", RawMaterialWarehouseStockDetailView.as_view(), name="raw-material-stock-detail"),
 
     path("movements/", RawMaterialStockMovementListCreateView.as_view(), name="raw-material-movement-list-create"),
-    path("movements/<int:pk>/", RawMaterialStockMovementDetailView.as_view(), name="raw-material-movement-detail"),
+    path("movements/<int:pk>/", RawMaterialMovementListView.as_view(), name="raw-material-movement-detail"),
 
     path("stock-in/", RawMaterialStockInListCreateView.as_view(), name="raw-material-stock-in",),
     path("stock-out/", RawMaterialStockOutListCreateView.as_view(), name="raw-material-stock-out",),
@@ -33,4 +33,5 @@ urlpatterns = [
 
     path("<int:pk>/restore/", RawMaterialRestoreView.as_view()),
     path("raw-material-units/",RawMaterialUnitListView.as_view(),name="raw-material-unit-list"),
+    path("warehouse-transactions/goods-receipt/",GoodsReceiptCreateView.as_view(),name="goods-receipt-create")
 ]

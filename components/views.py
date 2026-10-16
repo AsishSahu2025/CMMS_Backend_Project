@@ -1314,39 +1314,22 @@ class ComponentDocumentCreateAPIView(BaseAPIView):
 class ComponentDocumentListAPIView(BaseAPIView):
 
     def get(self, request):
-
         queryset = ComponentDocument.objects.filter(
             component__company=request.user,
-            is_active=True,
             component__is_active=True,
-        ).select_related(
-            "component",
-        )
+            is_active=True,
+        ).select_related("component")
 
         component = request.query_params.get("component")
-
         if component:
             queryset = queryset.filter(component_id=component)
 
         document_type = request.query_params.get("document_type")
-
         if document_type:
-            queryset = queryset.filter(document_type__iexact=document_type)
-
-        is_active = request.query_params.get("is_active")
-
-        if is_active is not None:
-
-            if is_active.lower() == "true":
-                queryset = queryset.filter(is_active=True)
-
-            elif is_active.lower() == "false":
-                queryset = queryset.filter(is_active=False)
+            queryset = queryset.filter(document_type=document_type.upper())
 
         search = request.query_params.get("search")
-
         if search:
-
             queryset = queryset.filter(
                 models.Q(title__icontains=search)
                 | models.Q(component__component_name__icontains=search)
@@ -1364,7 +1347,7 @@ class ComponentDocumentListAPIView(BaseAPIView):
         return Response(
             {
                 "success": True,
-                "message": "Component documents retrieved successfully.",
+                "message": "Active component documents retrieved successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -1479,11 +1462,10 @@ class ComponentDocumentUpdateAPIView(BaseAPIView):
 class ComponentDocumentDeleteAPIView(BaseAPIView):
 
     def delete(self, request, pk):
-
         document = get_object_or_404(
             ComponentDocument,
             pk=pk,
-            company=request.user,
+            component__company=request.user,
             is_active=True,
         )
 
@@ -1493,7 +1475,7 @@ class ComponentDocumentDeleteAPIView(BaseAPIView):
         return Response(
             {
                 "success": True,
-                "message": "Component document deleted successfully.",
+                "message": "Component document soft-deleted successfully.",
             },
             status=status.HTTP_200_OK,
         )
@@ -1506,25 +1488,34 @@ class ComponentDocumentDeletedListAPIView(BaseAPIView):
 
     def get(self, request):
         queryset = ComponentDocument.objects.filter(
-            company=request.user,
+            component__company=request.user,
             is_active=False,
-        ).order_by("name")
+        ).select_related("component")
+
+        component = request.query_params.get("component")
+        if component:
+            queryset = queryset.filter(component_id=component)
 
         search = request.query_params.get("search")
         if search:
             queryset = queryset.filter(
-                models.Q(name__icontains=search)
-                | models.Q(code__icontains=search)
-                | models.Q(description__icontains=search)
+                models.Q(title__icontains=search)
+                | models.Q(component__component_name__icontains=search)
+                | models.Q(component__component_code__icontains=search)
             )
 
+        queryset = queryset.order_by("-created_at")
+
         serializer = ComponentDocumentSerializer(
-            queryset, many=True, context={"request": request}
+            queryset,
+            many=True,
+            context={"request": request},
         )
+
         return Response(
             {
                 "success": True,
-                "message": "Soft-deleted component categories retrieved successfully.",
+                "message": "Deleted component documents retrieved successfully.",
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
@@ -1537,31 +1528,35 @@ class ComponentDocumentDeletedListAPIView(BaseAPIView):
 class ComponentDocumentRestoreAPIView(BaseAPIView):
 
     def post(self, request, pk):
-        try:
-            category = ComponentDocument.objects.get(
-                pk=pk,
-                company=request.user,
-                is_active=False,
-            )
-        except ComponentDocument.DoesNotExist:
+        document = get_object_or_404(
+            ComponentDocument,
+            pk=pk,
+            component__company=request.user,
+            is_active=False,
+        )
+
+        if not document.component.is_active:
             return Response(
                 {
                     "success": False,
-                    "message": "Soft-deleted component category not found.",
+                    "message": "Cannot restore the document because its component is inactive.",
                 },
-                status=status.HTTP_404_NOT_FOUND,
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        category.is_active = True
-        category.save(update_fields=["is_active"])
+        document.is_active = True
+        document.save(update_fields=["is_active"])
+
+        serializer = ComponentDocumentSerializer(
+            document,
+            context={"request": request},
+        )
 
         return Response(
             {
                 "success": True,
-                "message": "Component category restored successfully.",
-                "data": ComponentDocumentSerializer(
-                    category, context={"request": request}
-                ).data,
+                "message": "Component document restored successfully.",
+                "data": serializer.data,
             },
             status=status.HTTP_200_OK,
         )
@@ -3016,4 +3011,266 @@ class ComponentSerialListAPIView(APIView):
                 "data": serializer.data,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+# ========================================================
+#                   COMPONET RECEIPT
+# ========================================================
+class ComponentReceiptAPIView(BaseAPIView):
+
+    parser_classes = [MultiPartParser, FormParser] 
+
+    @transaction.atomic
+    def post(self, request):
+        data = request.data
+
+        component_id = data.get("component")
+        to_warehouse_id = data.get("to_warehouse") or data.get("destination_warehouse")
+        quantity = data.get("quantity")
+        transaction_date = data.get("transaction_date")
+
+        if not all([component_id, to_warehouse_id, quantity]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "component, to_warehouse and quantity are required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            quantity = int(quantity)
+            if quantity <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"success": False, "message": "Quantity must be a positive integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        component = get_object_or_404(
+            Component, pk=component_id, company=request.user, is_active=True
+        )
+        to_warehouse = get_object_or_404(
+            Warehouse, pk=to_warehouse_id, company=request.user
+        )
+
+        supplier_id = data.get("supplier")
+        po_number = data.get("po_number") or data.get("po_number", "")
+        invoice_number = data.get("invoice_number") or ""
+        batch_number = data.get("batch_number") or None       
+        serial_number = data.get("serial_number") or None  
+        remarks = data.get("remarks") or ""
+        unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
+
+        department_id = data.get("department")
+        rack_id = data.get("rack")
+        shelf_id = data.get("shelf")
+
+        supplier = None
+        if supplier_id:
+            from suppliers.models import Supplier
+            supplier = get_object_or_404(Supplier, pk=supplier_id, company=request.user)
+
+        # ---------- Create STOCK_IN movement ----------
+        movement = ComponentStockMovement(
+            company=request.user,
+            component=component,
+            movement_type=ComponentStockMovement.MovementType.STOCK_IN,
+            to_warehouse=to_warehouse,
+            from_warehouse=None,
+            supplier=supplier,
+            po_number=po_number,
+            invoice_number=invoice_number,
+            quantity=quantity,
+            batch_number=batch_number,          # None → auto-generated in save()
+            transaction_date=transaction_date or timezone.now(),
+            remarks=remarks,
+        )
+
+        movement.save()
+
+        stock = ComponentWarehouseStock.objects.filter(
+            component=component, warehouse=to_warehouse
+        ).first()
+
+        if stock:
+            update_fields = ["updated_at"]
+            if department_id:
+                stock.department_id = department_id
+                update_fields.append("department")
+            if rack_id:
+                stock.rack_id = rack_id
+                update_fields.append("rack")
+            if shelf_id:
+                stock.shelf_id = shelf_id
+                update_fields.append("shelf")
+            if unit and unit != stock.unit_of_measure:
+                stock.unit_of_measure = unit
+                update_fields.append("unit_of_measure")
+            stock.save(update_fields=update_fields)
+
+        if serial_number:
+            ComponentSerial.objects.update_or_create(
+                company=request.user,
+                serial_number=serial_number,
+                defaults={
+                    "component": component,
+                    "warehouse": to_warehouse,
+                    "stock_movement": movement,
+                    "status": ComponentSerial.Status.AVAILABLE,
+                    "batch_number": movement.batch_number,
+                    "received_date": movement.transaction_date,
+                    "is_active": True,
+                },
+            )
+
+        documents = request.FILES.getlist("documents") or request.FILES.getlist("document")
+        for doc in documents:
+            ComponentDocument.objects.create(
+                component=component,
+                document_type=ComponentDocument.DocumentType.OTHER,  
+                document=doc,
+                title=doc.name,
+            )
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Goods receipt created successfully. {quantity} units received.",
+                "data": ComponentStockMovementSerializer(
+                    movement, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+# ===================================================
+#               COMPONENT RETURN
+# ===================================================
+class ComponentReturnAPIView(BaseAPIView):
+
+    parser_classes = [MultiPartParser, FormParser]
+
+    @transaction.atomic
+    def post(self, request):
+        data = request.data
+
+        component_id = data.get("component")
+        to_warehouse_id = data.get("to_warehouse") or data.get("destination_warehouse")
+        quantity = data.get("quantity")
+
+        if not all([component_id, to_warehouse_id, quantity]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "component, to_warehouse and quantity are required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            quantity = int(quantity)
+            if quantity <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"success": False, "message": "Quantity must be a positive integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        component = get_object_or_404(
+            Component, pk=component_id, company=request.user, is_active=True
+        )
+        to_warehouse = get_object_or_404(
+            Warehouse, pk=to_warehouse_id, company=request.user
+        )
+
+        from_warehouse_id = data.get("from_warehouse")          
+        batch_number = data.get("batch_number") or None
+        serial_number = data.get("serial_number") or None
+        remarks = data.get("remarks") or ""
+        transaction_date = data.get("transaction_date") or timezone.now()
+        unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
+        reference_number = data.get("reference_number") or None  
+
+        department_id = data.get("zone") or data.get("department")
+        rack_id = data.get("rack")
+        shelf_id = data.get("shelf")
+
+        from_warehouse = None
+        if from_warehouse_id:
+            from_warehouse = get_object_or_404(
+                Warehouse, pk=from_warehouse_id, company=request.user
+            )
+
+        movement = ComponentStockMovement(
+            company=request.user,
+            component=component,
+            movement_type=ComponentStockMovement.MovementType.RETURN,
+            from_warehouse=from_warehouse,
+            to_warehouse=to_warehouse,
+            quantity=quantity,
+            batch_number=batch_number,
+            reference_number=reference_number,
+            transaction_date=transaction_date,
+            remarks=remarks or "Return / RMA",
+        )
+ 
+        movement.save()
+
+        stock = ComponentWarehouseStock.objects.filter(
+            component=component, warehouse=to_warehouse
+        ).first()
+
+        if stock:
+            update_fields = ["updated_at"]
+            if department_id:
+                stock.department_id = department_id
+                update_fields.append("department")
+            if rack_id:
+                stock.rack_id = rack_id
+                update_fields.append("rack")
+            if shelf_id:
+                stock.shelf_id = shelf_id
+                update_fields.append("shelf")
+            if unit and unit != stock.unit_of_measure:
+                stock.unit_of_measure = unit
+                update_fields.append("unit_of_measure")
+            stock.save(update_fields=update_fields)
+
+        if serial_number:
+            ComponentSerial.objects.update_or_create(
+                company=request.user,
+                serial_number=serial_number,
+                defaults={
+                    "component": component,
+                    "warehouse": to_warehouse,
+                    "stock_movement": movement,
+                    "status": ComponentSerial.Status.AVAILABLE,
+                    "batch_number": movement.batch_number,
+                    "received_date": movement.transaction_date,
+                    "is_active": True,
+                },
+            )
+
+        documents = request.FILES.getlist("documents") or request.FILES.getlist("document")
+        for doc in documents:
+            ComponentDocument.objects.create(
+                component=component,
+                document_type=ComponentDocument.DocumentType.OTHER,
+                document=doc,
+                title=doc.name,
+            )
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Return recorded successfully. {quantity} units returned to {to_warehouse.name}.",
+                "data": ComponentStockMovementSerializer(
+                    movement, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
         )

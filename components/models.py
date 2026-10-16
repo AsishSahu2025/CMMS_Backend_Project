@@ -328,12 +328,13 @@ class ComponentStockMovement(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="component_stock_movements")
     component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="stock_movements")
     movement_type = models.CharField(max_length=20, choices=MovementType.choices)
-    from_warehouse = models.ForeignKey(
-        Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from"
-    )
-    to_warehouse = models.ForeignKey(
-        Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to"
-    )
+    from_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_from")
+    to_warehouse = models.ForeignKey(Warehouse, on_delete=models.SET_NULL, null=True, blank=True, related_name="component_movements_to")
+
+    supplier = models.ForeignKey("suppliers.Supplier", on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stock_movements")
+    po_number = models.CharField(max_length=100, blank=True, null=True)
+    invoice_number = models.CharField(max_length=100, blank=True, null=True)
+    
     quantity = models.PositiveIntegerField()
     batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     reference_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
@@ -350,8 +351,13 @@ class ComponentStockMovement(models.Model):
             models.Index(fields=["movement_type"]),
             models.Index(fields=["from_warehouse"]),
             models.Index(fields=["to_warehouse"]),
+            models.Index(fields=["supplier"]),
             models.Index(fields=["transaction_date"]),
+            models.Index(fields=["created_at"]),
             models.Index(fields=["batch_number"]),
+            models.Index(fields=["reference_number"]),
+            models.Index(fields=["po_number"]),
+            models.Index(fields=["invoice_number"]),
         ]
 
     def __str__(self):

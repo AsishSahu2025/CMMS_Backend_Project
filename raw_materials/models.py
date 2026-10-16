@@ -701,7 +701,7 @@ class RawMaterialWarehouseStock(models.Model):
             })
 
     def save(self, *args, **kwargs):
-        self.total_cost = self.quantity * self.unit_cost
+        # self.total_cost = self.quantity * self.unit_cost
         self.full_clean()
         super().save(*args, **kwargs)
 

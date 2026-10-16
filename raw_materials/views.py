@@ -4170,6 +4170,55 @@ from .serializers import GoodsReceiptRequestSerializer
 # from your_supplier_app.models import Supplier
 
 
+
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def generate_transaction_number(movement_type, transaction_date=None):
+    prefix_map = {
+        "STOCK_IN": "INW",
+        "STOCK_OUT": "ISS",
+        "TRANSFER": "TRF",
+        "ADJUSTMENT": "ADJ",
+    }
+
+    prefix = prefix_map.get(movement_type)
+
+    if not prefix:
+        raise ValueError("Invalid movement type.")
+
+    year = (
+        transaction_date.year
+        if transaction_date
+        else timezone.localdate().year
+    )
+
+    # Find the largest existing sequence for this prefix and year.
+    existing_numbers = (
+        RawMaterialStockMovement.objects
+        .filter(
+            transaction_number__startswith=f"{prefix}-{year}-"
+        )
+        .values_list("transaction_number", flat=True)
+    )
+
+    max_sequence = 0
+
+    for number in existing_numbers:
+        try:
+            sequence = int(number.rsplit("-", 1)[1])
+            max_sequence = max(max_sequence, sequence)
+        except (ValueError, IndexError):
+            continue
+
+    return f"{prefix}-{year}-{max_sequence + 1:05d}"
+
+
+
+
 @transaction.atomic
 def create_goods_receipt(
     *,
@@ -4276,26 +4325,58 @@ def create_goods_receipt(
             )
         })
 
+    # old_quantity = stock.quantity
+    # new_quantity = old_quantity + quantity
+
+    # # Calculate weighted-average cost for the aggregate stock.
+    # if new_quantity > 0:
+    #     stock.unit_cost = (
+    #         (Decimal(old_quantity) * stock.unit_cost)
+    #         + (Decimal(quantity) * unit_cost)
+    #     ) / Decimal(new_quantity)
+
+    # stock.quantity = new_quantity
+
+    # if department_id is not None and stock.department_id is None:
+    #     stock.department_id = department_id
+
+    # stock.save()
+
+
+
     old_quantity = stock.quantity
+    old_total_cost = stock.total_cost
+
     new_quantity = old_quantity + quantity
 
-    # Calculate weighted-average cost for the aggregate stock.
-    if new_quantity > 0:
-        stock.unit_cost = (
-            (Decimal(old_quantity) * stock.unit_cost)
-            + (Decimal(quantity) * unit_cost)
-        ) / Decimal(new_quantity)
+    incoming_cost = (
+        Decimal(quantity) * Decimal(str(unit_cost))
+    )
+
+    new_total_cost = (
+        Decimal(str(old_total_cost)) + incoming_cost
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     stock.quantity = new_quantity
+    stock.total_cost = new_total_cost
 
-    if department_id is not None and stock.department_id is None:
-        stock.department_id = department_id
+    if new_quantity > 0:
+        stock.unit_cost = (
+            new_total_cost / Decimal(new_quantity)
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     stock.save()
+
+    # Generate the transaction number BEFORE creating the movement.
+    transaction_number = generate_transaction_number(
+        movement_type="STOCK_IN",
+        transaction_date=data["transaction_date"],
+    )
 
     # Create the transaction record using the existing movement model.
     movement = RawMaterialStockMovement.objects.create(
         company_id=company_id,
+        transaction_number = transaction_number,
         raw_material=raw_material,
         movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
         status=RawMaterialStockMovement.Status.COMPLETED,
@@ -4309,13 +4390,6 @@ def create_goods_receipt(
         quantity=quantity,
         unit_cost=unit_cost,
         remarks=data.get("remarks"),
-    )
-    print("Generated transaction number:", movement.transaction_number)
-    print(
-        "Already exists:",
-        RawMaterialStockMovement.objects.filter(
-            transaction_number=movement.transaction_number
-        ).exists(),
     )
 
     # Create individual unit records.
@@ -4339,51 +4413,6 @@ def create_goods_receipt(
 
     return movement, stock, created_units
 
-
-
-from django.db import transaction
-from django.db.models import Max
-from django.utils import timezone
-
-
-def generate_transaction_number(movement_type, transaction_date=None):
-    prefix_map = {
-        "STOCK_IN": "INW",
-        "STOCK_OUT": "ISS",
-        "TRANSFER": "TRF",
-        "ADJUSTMENT": "ADJ",
-    }
-
-    prefix = prefix_map.get(movement_type)
-
-    if not prefix:
-        raise ValueError("Invalid movement type.")
-
-    year = (
-        transaction_date.year
-        if transaction_date
-        else timezone.localdate().year
-    )
-
-    # Find the largest existing sequence for this prefix and year.
-    existing_numbers = (
-        RawMaterialStockMovement.objects
-        .filter(
-            transaction_number__startswith=f"{prefix}-{year}-"
-        )
-        .values_list("transaction_number", flat=True)
-    )
-
-    max_sequence = 0
-
-    for number in existing_numbers:
-        try:
-            sequence = int(number.rsplit("-", 1)[1])
-            max_sequence = max(max_sequence, sequence)
-        except (ValueError, IndexError):
-            continue
-
-    return f"{prefix}-{year}-{max_sequence + 1:05d}"
 
 
 class GoodsReceiptCreateView(APIView):
@@ -4525,6 +4554,7 @@ class GoodsReceiptCreateView(APIView):
                     "shelf_id": "Shelf does not belong to the selected rack."
                 })
 
+
         # `company_id`, `warehouse`, `raw_material`, and `data`
         # must already be resolved and validated above this point.
 
@@ -4535,19 +4565,13 @@ class GoodsReceiptCreateView(APIView):
             data=data,
         )
 
-        transaction_number = generate_transaction_number(
-            movement_type="STOCK_IN",
-            transaction_date=movement.transaction_date,
-        )
-        
-
         return Response(
             {
                 "success": True,
                 "message": "Goods Receipt created successfully.",
                 "transaction": {
                     "id": movement.pk,
-                    "transaction_number": transaction_number,
+                    "transaction_number": movement.transaction_number,
                     "movement_type": movement.movement_type,
                     "status": movement.status,
                     "transaction_date": movement.transaction_date,

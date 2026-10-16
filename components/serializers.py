@@ -316,6 +316,9 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "transaction_date",
             "remarks",
             "created_at",
+            "supplier",
+            "po_number",
+            "invoice_number",
         ]
         read_only_fields = [
             "id",

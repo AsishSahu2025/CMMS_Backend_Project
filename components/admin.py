@@ -287,10 +287,14 @@ class ComponentSerialAdmin(admin.ModelAdmin):
 @admin.register(ComponentStockMovement)
 class ComponentStockMovementAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "reference_number",
         "component",
         "movement_type",
         "quantity",
+        "supplier",
+        "po_number",
+        "invoice_number",
         "from_warehouse",
         "to_warehouse",
         "batch_number",

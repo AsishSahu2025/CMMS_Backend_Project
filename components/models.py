@@ -334,7 +334,7 @@ class ComponentStockMovement(models.Model):
     supplier = models.ForeignKey("suppliers.Supplier", on_delete=models.SET_NULL, null=True, blank=True, related_name="component_stock_movements")
     po_number = models.CharField(max_length=100, blank=True, null=True)
     invoice_number = models.CharField(max_length=100, blank=True, null=True)
-    
+    transaction_no = models.CharField(max_length=100,  editable=False,  null=True,  blank=True)
     quantity = models.PositiveIntegerField()
     batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     transaction_date = models.DateTimeField(default=timezone.now)
@@ -356,6 +356,7 @@ class ComponentStockMovement(models.Model):
             models.Index(fields=["batch_number"]),
             models.Index(fields=["po_number"]),
             models.Index(fields=["invoice_number"]),
+            models.Index(fields=["transaction_no"])
         ]
 
     def __str__(self):
@@ -629,6 +630,32 @@ class ComponentStockMovement(models.Model):
                 last_batch_number = 0
 
             self.batch_number = f"BATCH-{date_prefix}-{last_batch_number + 1:04d}"
+
+        if not self.transaction_no:
+            prefix_map = {
+                self.MovementType.STOCK_IN: "INW",
+                self.MovementType.STOCK_OUT: "ISS",
+                self.MovementType.TRANSFER: "TRF",
+                self.MovementType.RETURN: "RET",
+                self.MovementType.ADJUSTMENT: "ADJ",
+            }
+            prefix = prefix_map.get(self.movement_type, "MOV")
+
+            last_txn = ComponentStockMovement.objects.filter(
+                company=self.company,
+                movement_type=self.movement_type,
+                transaction_no__startswith=f"{prefix}-"
+            ).order_by("-id").first()
+
+            if last_txn:
+                try:
+                    last_number = int(last_txn.transaction_no.split("-")[-1])
+                except (ValueError, IndexError):
+                    last_number = 0
+            else:
+                last_number = 0
+
+            self.transaction_no = f"{prefix}-{date_prefix}-{last_number + 1:04d}"
 
         # Use transaction so stock + serials are atomic
         with transaction.atomic():

@@ -313,6 +313,7 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "unit_of_measure",
             "batch_number",
             "transaction_date",
+            "transaction_no",
             "remarks",
             "created_at",
             "supplier",

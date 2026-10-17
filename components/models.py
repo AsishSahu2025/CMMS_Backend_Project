@@ -337,7 +337,6 @@ class ComponentStockMovement(models.Model):
     
     quantity = models.PositiveIntegerField()
     batch_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
-    reference_number = models.CharField(max_length=100, editable=False, null=True, blank=True)
     transaction_date = models.DateTimeField(default=timezone.now)
     remarks = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -355,7 +354,6 @@ class ComponentStockMovement(models.Model):
             models.Index(fields=["transaction_date"]),
             models.Index(fields=["created_at"]),
             models.Index(fields=["batch_number"]),
-            models.Index(fields=["reference_number"]),
             models.Index(fields=["po_number"]),
             models.Index(fields=["invoice_number"]),
         ]
@@ -631,32 +629,6 @@ class ComponentStockMovement(models.Model):
                 last_batch_number = 0
 
             self.batch_number = f"BATCH-{date_prefix}-{last_batch_number + 1:04d}"
-
-        # Generate reference_number
-        if not self.reference_number:
-            reference_prefix = {
-                self.MovementType.STOCK_IN: "STIN",
-                self.MovementType.STOCK_OUT: "STOUT",
-                self.MovementType.TRANSFER: "TRF",
-                self.MovementType.RETURN: "RET",
-                self.MovementType.ADJUSTMENT: "ADJ",
-            }.get(self.movement_type, "MOV")
-
-            last_reference = ComponentStockMovement.objects.filter(
-                company=self.company,
-                movement_type=self.movement_type,
-                reference_number__startswith=f"{reference_prefix}-{date_prefix}-"
-            ).order_by("-id").first()
-
-            if last_reference:
-                try:
-                    last_reference_number = int(last_reference.reference_number.split("-")[-1])
-                except (ValueError, IndexError):
-                    last_reference_number = 0
-            else:
-                last_reference_number = 0
-
-            self.reference_number = f"{reference_prefix}-{date_prefix}-{last_reference_number + 1:04d}"
 
         # Use transaction so stock + serials are atomic
         with transaction.atomic():

@@ -288,12 +288,10 @@ class ComponentSerialAdmin(admin.ModelAdmin):
 class ComponentStockMovementAdmin(admin.ModelAdmin):
     list_display = (
         "id",
-        "reference_number",
         "component",
         "movement_type",
         "quantity",
         "supplier",
-        "po_number",
         "invoice_number",
         "from_warehouse",
         "to_warehouse",
@@ -309,7 +307,6 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
         "to_warehouse",
     )
     search_fields = (
-        "reference_number",
         "batch_number",
         "component__component_name",
         "component__component_code",
@@ -317,7 +314,6 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
     )
     readonly_fields = (
         "batch_number",
-        "reference_number",
         "created_at",
     )
     ordering = ("-transaction_date",)
@@ -350,7 +346,6 @@ class ComponentStockMovementAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "batch_number",
-                    "reference_number",
                     "remarks",
                 )
             },

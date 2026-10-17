@@ -312,12 +312,10 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "quantity",
             "unit_of_measure",
             "batch_number",
-            "reference_number",
             "transaction_date",
             "remarks",
             "created_at",
             "supplier",
-            "po_number",
             "invoice_number",
         ]
         read_only_fields = [
@@ -332,7 +330,6 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
             "to_warehouse_code",
             "unit_of_measure",
             "batch_number",
-            "reference_number",
             "created_at",
         ]
 

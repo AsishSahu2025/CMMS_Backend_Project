@@ -19,7 +19,7 @@ from .models import (
 
 from .serializers import (
     RawMaterialSerializer,
-    RawMaterialStockInSerializer,
+    # RawMaterialStockInSerializer,
     RawMaterialStockOutSerializer,
     RawMaterialWarehouseStockSerializer,
     RawMaterialStockMovementSerializer, RawMaterialUnitSerializer
@@ -2975,59 +2975,217 @@ class RawMaterialMovementListView(generics.ListAPIView):
         )
 
 
+
+
+
+from django.db.models import Prefetch, Q
+from rest_framework import status
+from rest_framework.response import Response
+
+from .models import (
+    RawMaterialStockMovement,
+    RawMaterialUnit,
+)
+from .serializers import RawMaterialMovementUnitSerializer
+
+
+def get_raw_material_movement_units(request, movement_type):
+    queryset = RawMaterialStockMovement.objects.filter(
+        company=request.user,
+        movement_type=movement_type,
+    ).select_related(
+        "raw_material",
+        "from_warehouse",
+        "to_warehouse",
+        "supplier",
+    ).prefetch_related(
+        Prefetch(
+            "units",
+            queryset=RawMaterialUnit.objects.select_related(
+                "raw_material",
+                "warehouse_stock__warehouse",
+                "warehouse_stock__department",
+                "rack",
+                "shelf",
+            ),
+        )
+    )
+
+    # Optional month/year filters
+    month = request.query_params.get("month")
+    year = request.query_params.get("year")
+
+    if month is not None:
+        try:
+            month = int(month)
+            if not 1 <= month <= 12:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"success": False, "message": "Month must be between 1 and 12."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        queryset = queryset.filter(transaction_date__month=month)
+
+    if year is not None:
+        try:
+            year = int(year)
+            if not 1 <= year <= 9999:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"success": False, "message": "Please provide a valid year."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        queryset = queryset.filter(transaction_date__year=year)
+
+    search = request.query_params.get("search")
+
+    if search is not None:
+        search = search.strip()
+
+        if not search:
+            return Response(
+                {"success": False, "message": "Search cannot be blank."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if len(search) > 100:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Search cannot exceed 100 characters.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        queryset = queryset.filter(
+            Q(raw_material__name__icontains=search)
+            | Q(raw_material__code__icontains=search)
+            | Q(transaction_number__icontains=search)
+        )
+
+    data = []
+
+    for movement in queryset:
+        supplier_name = movement.supplier.name if movement.supplier_id else None
+
+        from_name = (
+            movement.from_warehouse.name
+            if movement.from_warehouse_id
+            else supplier_name
+        )
+        to_name = (
+            movement.to_warehouse.name
+            if movement.to_warehouse_id
+            else supplier_name
+        )
+
+        units = RawMaterialMovementUnitSerializer(
+            movement.units.all(),
+            many=True,
+        ).data
+
+        for unit_data in units:
+            data.append({
+                **unit_data,
+                "movement_id": movement.id,
+                "transaction_number": movement.transaction_number,
+                "movement_type": movement.movement_type,
+                "movement_status": movement.status,
+                "from_warehouse": movement.from_warehouse_id,
+                "from_location": from_name,
+                "to_warehouse": movement.to_warehouse_id,
+                "to_location": to_name,
+                "supplier": movement.supplier_id,
+                "supplier_name": supplier_name,
+                "movement_quantity": movement.quantity,
+                "movement_unit_cost": movement.unit_cost,
+                "po_number": movement.po_number,
+                "invoice_number": movement.invoice_number,
+                "batch_number": movement.batch_number,
+                "transaction_date": movement.transaction_date,
+                "remarks": movement.remarks,
+                "created_at": movement.created_at,
+            })
+
+    return Response(
+        {
+            "success": True,
+            "message": "Raw material movement units retrieved successfully.",
+            "data": data,
+            "count": len(data),
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+
+
+
 # ========================================================
 # Raw Material Stock In and Stock Out Views
 # ========================================================
 class RawMaterialStockInListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+
     def get(self, request):
-        queryset = RawMaterialStockMovement.objects.filter(
-            company=request.user,
-            movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
-        ).select_related(
-            "raw_material",
-            "to_warehouse",
+        return get_raw_material_movement_units(
+            request,
+            RawMaterialStockMovement.MovementType.STOCK_IN,
         )
 
-        search = request.query_params.get("search")
+    # def get(self, request):
+    #     queryset = RawMaterialStockMovement.objects.filter(
+    #         company=request.user,
+    #         movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+    #     ).select_related(
+    #         "raw_material",
+    #         "to_warehouse",
+    #     )
 
-        if search:
-            search = search.strip()
+    #     search = request.query_params.get("search")
 
-            if len(search) > 100:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot exceed 100 characters.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    #     if search:
+    #         search = search.strip()
 
-            if not search:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot be blank.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    #         if len(search) > 100:
+    #             return Response(
+    #                 {
+    #                     "success": False,
+    #                     "message": "Search cannot exceed 100 characters.",
+    #                 },
+    #                 status=status.HTTP_400_BAD_REQUEST,
+    #             )
 
-            queryset = queryset.filter(
-                Q(raw_material__name__icontains=search)
-                | Q(raw_material__code__icontains=search)
-            )
+    #         if not search:
+    #             return Response(
+    #                 {
+    #                     "success": False,
+    #                     "message": "Search cannot be blank.",
+    #                 },
+    #                 status=status.HTTP_400_BAD_REQUEST,
+    #             )
 
-        serializer = RawMaterialStockInSerializer(queryset, many=True)
+    #         queryset = queryset.filter(
+    #             Q(raw_material__name__icontains=search)
+    #             | Q(raw_material__code__icontains=search)
+    #         )
 
-        return Response(
-            {
-                "success": True,
-                "message": "Raw material stock in movements retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+    #     serializer = RawMaterialStockInSerializer(queryset, many=True)
+
+    #     return Response(
+    #         {
+    #             "success": True,
+    #             "message": "Raw material stock in movements retrieved successfully.",
+    #             "data": serializer.data,
+    #         },
+    #         status=status.HTTP_200_OK,
+    #     )
+
+
+
 
     def post(self, request):
         serializer = RawMaterialStockInSerializer(data=request.data)
@@ -3113,53 +3271,60 @@ class RawMaterialStockInListCreateView(APIView):
 class RawMaterialStockOutListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
+
     def get(self, request):
-        queryset = RawMaterialStockMovement.objects.filter(
-            company=request.user,
-            movement_type=RawMaterialStockMovement.MovementType.STOCK_OUT,
-        ).select_related(
-            "raw_material",
-            "from_warehouse",
+        return get_raw_material_movement_units(
+            request,
+            RawMaterialStockMovement.MovementType.STOCK_OUT,
         )
 
-        search = request.query_params.get("search")
+    # def get(self, request):
+    #     queryset = RawMaterialStockMovement.objects.filter(
+    #         company=request.user,
+    #         movement_type=RawMaterialStockMovement.MovementType.STOCK_OUT,
+    #     ).select_related(
+    #         "raw_material",
+    #         "from_warehouse",
+    #     )
 
-        if search:
-            search = search.strip()
+    #     search = request.query_params.get("search")
 
-            if len(search) > 100:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot exceed 100 characters.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    #     if search:
+    #         search = search.strip()
 
-            if not search:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot be blank.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    #         if len(search) > 100:
+    #             return Response(
+    #                 {
+    #                     "success": False,
+    #                     "message": "Search cannot exceed 100 characters.",
+    #                 },
+    #                 status=status.HTTP_400_BAD_REQUEST,
+    #             )
 
-            queryset = queryset.filter(
-                Q(raw_material__name__icontains=search)
-                | Q(raw_material__code__icontains=search)
-            )
+    #         if not search:
+    #             return Response(
+    #                 {
+    #                     "success": False,
+    #                     "message": "Search cannot be blank.",
+    #                 },
+    #                 status=status.HTTP_400_BAD_REQUEST,
+    #             )
 
-        serializer = RawMaterialStockOutSerializer(queryset, many=True)
+    #         queryset = queryset.filter(
+    #             Q(raw_material__name__icontains=search)
+    #             | Q(raw_material__code__icontains=search)
+    #         )
 
-        return Response(
-            {
-                "success": True,
-                "message": "Raw material stock out movements retrieved successfully.",
-                "data": serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+    #     serializer = RawMaterialStockOutSerializer(queryset, many=True)
+
+    #     return Response(
+    #         {
+    #             "success": True,
+    #             "message": "Raw material stock out movements retrieved successfully.",
+    #             "data": serializer.data,
+    #         },
+    #         status=status.HTTP_200_OK,
+    #     )
 
     def post(self, request):
         serializer = RawMaterialStockOutSerializer(data=request.data)
@@ -4609,3 +4774,41 @@ class GoodsReceiptCreateView(APIView):
         #     },
         #     status=status.HTTP_200_OK,
         # )
+
+
+
+
+
+
+from django.shortcuts import get_object_or_404
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
+
+from .models import RawMaterialStockMovement
+from .serializers import RawMaterialStockMovementDetailSerializer
+
+
+class RawMaterialStockMovementDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, transaction_id):
+        movement = get_object_or_404(
+            RawMaterialStockMovement.objects
+            .filter(company=request.user)
+            .select_related(
+                "raw_material",
+                "supplier",
+                "from_warehouse",
+                "to_warehouse",
+            ),
+            pk=transaction_id,
+        )
+
+        serializer = RawMaterialStockMovementDetailSerializer(movement)
+
+        return Response({
+            "success": True,
+            "message": "Transaction details retrieved successfully.",
+            "data": serializer.data,
+        })

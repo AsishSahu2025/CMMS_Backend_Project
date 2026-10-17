@@ -1102,126 +1102,198 @@ class ProductRawMaterialUsageSerializer(serializers.Serializer):
         return attrs
 
 
-class RawMaterialStockInSerializer(serializers.ModelSerializer):
-    company_name = serializers.CharField(source="company.company_name", read_only=True)
+# class RawMaterialStockInSerializer(serializers.ModelSerializer):
+#     company_name = serializers.CharField(source="company.company_name", read_only=True)
 
+#     raw_material_name = serializers.CharField(
+#         source="raw_material.name", read_only=True
+#     )
+
+#     raw_material_code = serializers.CharField(
+#         source="raw_material.code", read_only=True
+#     )
+
+#     warehouse_name = serializers.CharField(source="to_warehouse.name", read_only=True)
+
+#     department = serializers.SerializerMethodField()
+#     department_name = serializers.SerializerMethodField()
+
+#     rack = serializers.SerializerMethodField()
+#     rack_name = serializers.SerializerMethodField()
+
+#     shelf = serializers.SerializerMethodField()
+#     shelf_name = serializers.SerializerMethodField()
+
+#     class Meta:
+#         model = RawMaterialStockMovement
+#         fields = [
+#             "id",
+#             "company",
+#             "company_name",
+#             "raw_material",
+#             "raw_material_name",
+#             "raw_material_code",
+#             "movement_type",
+#             "to_warehouse",
+#             "warehouse_name",
+#             "department",
+#             "department_name",
+#             "rack",
+#             "rack_name",
+#             "shelf",
+#             "shelf_name",
+#             "quantity",
+#             "remarks",
+#             "created_at",
+#         ]
+
+#         read_only_fields = [
+#             "id",
+#             "company",
+#             "movement_type",
+#             "created_at",
+#         ]
+
+#     def validate(self, attrs):
+#         raw_material = attrs.get("raw_material")
+#         to_warehouse = attrs.get("to_warehouse")
+#         quantity = attrs.get("quantity")
+
+#         if raw_material and to_warehouse:
+#             if raw_material.company_id != to_warehouse.company_id:
+#                 raise serializers.ValidationError(
+#                     {
+#                         "to_warehouse": "Raw material and warehouse must belong to the same company."
+#                     }
+#                 )
+
+#         if quantity is not None and quantity <= 0:
+#             raise serializers.ValidationError(
+#                 {
+#                     "quantity": "Stock in quantity must be greater than zero."
+#                 }
+#             )
+
+#         remarks = attrs.get("remarks")
+
+#         if remarks is not None and not str(remarks).strip():
+#             raise serializers.ValidationError(
+#                 {
+#                     "remarks": "Remarks cannot be empty."
+#                 }
+#             )
+
+#         return attrs
+
+#     def get_stock(self, obj):
+#         return (
+#             RawMaterialWarehouseStock.objects.select_related(
+#                 "department",
+#                 "rack",
+#                 "shelf",
+#             )
+#             .filter(
+#                 raw_material=obj.raw_material,
+#                 warehouse=obj.to_warehouse,
+#             )
+#             .first()
+#         )
+
+#     def get_department(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.department_id if stock and stock.department else None
+
+#     def get_department_name(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.department.name if stock and stock.department else None
+
+#     def get_rack(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.rack_id if stock and stock.rack else None
+
+#     def get_rack_name(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.rack.name if stock and stock.rack else None
+
+#     def get_shelf(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.shelf_id if stock and stock.shelf else None
+
+#     def get_shelf_name(self, obj):
+#         stock = self.get_stock(obj)
+#         return stock.shelf.name if stock and stock.shelf else None
+
+
+
+
+from rest_framework import serializers
+from .models import RawMaterialUnit
+
+
+class RawMaterialMovementUnitSerializer(serializers.ModelSerializer):
     raw_material_name = serializers.CharField(
         source="raw_material.name", read_only=True
     )
-
     raw_material_code = serializers.CharField(
         source="raw_material.code", read_only=True
     )
 
-    warehouse_name = serializers.CharField(source="to_warehouse.name", read_only=True)
-
-    department = serializers.SerializerMethodField()
+    warehouse_id = serializers.SerializerMethodField()
+    warehouse_name = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
 
-    rack = serializers.SerializerMethodField()
-    rack_name = serializers.SerializerMethodField()
-
-    shelf = serializers.SerializerMethodField()
-    shelf_name = serializers.SerializerMethodField()
+    rack_name = serializers.CharField(
+        source="rack.name", read_only=True, allow_null=True
+    )
+    shelf_name = serializers.CharField(
+        source="shelf.name", read_only=True, allow_null=True
+    )
 
     class Meta:
-        model = RawMaterialStockMovement
+        model = RawMaterialUnit
         fields = [
             "id",
-            "company",
-            "company_name",
+            "unit_code",
             "raw_material",
             "raw_material_name",
             "raw_material_code",
-            "movement_type",
-            "to_warehouse",
+            "warehouse_id",
             "warehouse_name",
-            "department",
+            "department_id",
             "department_name",
             "rack",
             "rack_name",
             "shelf",
             "shelf_name",
             "quantity",
-            "remarks",
-            "created_at",
+            "quantity_unit",
+            "unit_cost",
+            "status",
         ]
 
-        read_only_fields = [
-            "id",
-            "company",
-            "movement_type",
-            "created_at",
-        ]
+    def get_warehouse_id(self, obj):
+        if obj.warehouse_stock_id:
+            return obj.warehouse_stock.warehouse_id
+        return None
 
-    def validate(self, attrs):
-        raw_material = attrs.get("raw_material")
-        to_warehouse = attrs.get("to_warehouse")
-        quantity = attrs.get("quantity")
+    def get_warehouse_name(self, obj):
+        if obj.warehouse_stock_id:
+            return obj.warehouse_stock.warehouse.name
+        return None
 
-        if raw_material and to_warehouse:
-            if raw_material.company_id != to_warehouse.company_id:
-                raise serializers.ValidationError(
-                    {
-                        "to_warehouse": "Raw material and warehouse must belong to the same company."
-                    }
-                )
-
-        if quantity is not None and quantity <= 0:
-            raise serializers.ValidationError(
-                {
-                    "quantity": "Stock in quantity must be greater than zero."
-                }
-            )
-
-        remarks = attrs.get("remarks")
-
-        if remarks is not None and not str(remarks).strip():
-            raise serializers.ValidationError(
-                {
-                    "remarks": "Remarks cannot be empty."
-                }
-            )
-
-        return attrs
-
-    def get_stock(self, obj):
-        return (
-            RawMaterialWarehouseStock.objects.select_related(
-                "department",
-                "rack",
-                "shelf",
-            )
-            .filter(
-                raw_material=obj.raw_material,
-                warehouse=obj.to_warehouse,
-            )
-            .first()
-        )
-
-    def get_department(self, obj):
-        stock = self.get_stock(obj)
-        return stock.department_id if stock and stock.department else None
+    def get_department_id(self, obj):
+        if obj.warehouse_stock_id:
+            return obj.warehouse_stock.department_id
+        return None
 
     def get_department_name(self, obj):
-        stock = self.get_stock(obj)
-        return stock.department.name if stock and stock.department else None
+        if obj.warehouse_stock_id and obj.warehouse_stock.department_id:
+            return obj.warehouse_stock.department.name
+        return None
 
-    def get_rack(self, obj):
-        stock = self.get_stock(obj)
-        return stock.rack_id if stock and stock.rack else None
 
-    def get_rack_name(self, obj):
-        stock = self.get_stock(obj)
-        return stock.rack.name if stock and stock.rack else None
 
-    def get_shelf(self, obj):
-        stock = self.get_stock(obj)
-        return stock.shelf_id if stock and stock.shelf else None
-
-    def get_shelf_name(self, obj):
-        stock = self.get_stock(obj)
-        return stock.shelf.name if stock and stock.shelf else None
 
 
 class RawMaterialStockOutSerializer(serializers.ModelSerializer):
@@ -1514,3 +1586,57 @@ class GoodsReceiptRequestSerializer(serializers.Serializer):
         allow_blank=True,
         allow_null=True,
     )
+
+
+
+
+from rest_framework import serializers
+from .models import RawMaterialStockMovement
+
+
+class RawMaterialStockMovementDetailSerializer(serializers.ModelSerializer):
+    raw_material_name = serializers.CharField(
+        source="raw_material.name",
+        read_only=True,
+    )
+    from_warehouse_name = serializers.CharField(
+        source="from_warehouse.name",
+        read_only=True,
+        allow_null=True,
+    )
+    to_warehouse_name = serializers.CharField(
+        source="to_warehouse.name",
+        read_only=True,
+        allow_null=True,
+    )
+    supplier_name = serializers.CharField(
+        source="supplier.name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = RawMaterialStockMovement
+        fields = [
+            "id",
+            "transaction_number",
+            "movement_type",
+            "status",
+            "raw_material",
+            "raw_material_name",
+            "quantity",
+            "unit_cost",
+            "supplier",
+            "supplier_name",
+            "from_warehouse",
+            "from_warehouse_name",
+            "to_warehouse",
+            "to_warehouse_name",
+            "po_number",
+            "invoice_number",
+            "batch_number",
+            "transaction_date",
+            "remarks",
+            "created_at",
+            "updated_at",
+        ]

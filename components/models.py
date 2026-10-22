@@ -417,7 +417,7 @@ class ComponentStockMovement(models.Model):
                 raise ValidationError({"to_warehouse": "Adjustment cannot have both source and destination warehouses."})
 
     # ------------------------------------------------------------------
-    # Helper: Generate unique serial numbers
+    #  Generate unique serial numbers
     # ------------------------------------------------------------------
     
     def _generate_serial_numbers(self, quantity):
@@ -447,23 +447,86 @@ class ComponentStockMovement(models.Model):
         ]
 
     # ------------------------------------------------------------------
-    # Helper: Update warehouse stock quantity
+    #  Update warehouse stock quantity
     # ------------------------------------------------------------------
     def _update_warehouse_stock(self):
         qty = self.quantity
 
-        if self.movement_type in [
-            self.MovementType.STOCK_IN,
-            self.MovementType.RETURN,
-        ]:
+        if self.movement_type == self.MovementType.STOCK_IN:
             stock, _ = ComponentWarehouseStock.objects.get_or_create(
                 component=self.component,
                 warehouse=self.to_warehouse,
                 defaults={"quantity": 0},
             )
-
             stock.quantity += qty
             stock.save(update_fields=["quantity", "updated_at"])
+
+        elif self.movement_type == self.MovementType.RETURN:
+            stock, _ = ComponentWarehouseStock.objects.get_or_create(
+                component=self.component,
+                warehouse=self.to_warehouse,
+                defaults={"quantity": 0},
+            )
+            stock.quantity += qty
+            stock.save(update_fields=["quantity", "updated_at"])
+
+            serial_numbers = getattr(self, "_return_serial_numbers", None)
+
+            if serial_numbers:
+                serials = list(
+                    ComponentSerial.objects.select_for_update()
+                    .filter(
+                        company=self.company,
+                        component=self.component,
+                        serial_number__in=serial_numbers,
+                        status=ComponentSerial.Status.ISSUED,
+                        is_active=True,
+                    )
+                )
+            else:
+                serials = list(
+                    ComponentSerial.objects.select_for_update()
+                    .filter(
+                        company=self.company,
+                        component=self.component,
+                        status=ComponentSerial.Status.ISSUED,
+                        is_active=True,
+                    )
+                    .order_by("id")[:qty]
+                )
+
+            if len(serials) < qty:
+                raise ValidationError({
+                    "quantity": (
+                        f"Not enough ISSUED serials to return. "
+                        f"Found: {len(serials)}, requested: {qty}."
+                    )
+                })
+
+            for serial in serials:
+                serial.status = ComponentSerial.Status.AVAILABLE
+                serial.warehouse = self.to_warehouse
+                serial.stock_movement = self
+
+                if getattr(self, "_return_department_id", None):
+                    serial.department_id = self._return_department_id
+                if getattr(self, "_return_rack_id", None):
+                    serial.rack_id = self._return_rack_id
+                if getattr(self, "_return_shelf_id", None):
+                    serial.shelf_id = self._return_shelf_id
+
+            ComponentSerial.objects.bulk_update(
+                serials,
+                [
+                    "status",
+                    "warehouse",
+                    "stock_movement",
+                    "department",
+                    "rack",
+                    "shelf",
+                    "updated_at",
+                ],
+            )
 
         elif self.movement_type == self.MovementType.STOCK_OUT:
             stock = (
@@ -488,7 +551,6 @@ class ComponentStockMovement(models.Model):
             stock.quantity -= qty
             stock.save(update_fields=["quantity", "updated_at"])
 
-            # Mark issued serials as ISSUED.
             serials = list(
                 ComponentSerial.objects.select_for_update()
                 .filter(
@@ -539,11 +601,9 @@ class ComponentStockMovement(models.Model):
                 warehouse=self.to_warehouse,
                 defaults={"quantity": 0},
             )
-
             to_stock.quantity += qty
             to_stock.save(update_fields=["quantity", "updated_at"])
 
-            # Move available serial records to the destination warehouse.
             serials = list(
                 ComponentSerial.objects.select_for_update()
                 .filter(
@@ -574,95 +634,33 @@ class ComponentStockMovement(models.Model):
                 warehouse=warehouse,
                 defaults={"quantity": 0},
             )
-
             stock.quantity += qty
             stock.save(update_fields=["quantity", "updated_at"])
 
+
     # ------------------------------------------------------------------
-    # Helper: Create ComponentSerial records
+    #  Create ComponentSerial records
     # ------------------------------------------------------------------
     def _create_serials(self):
-        if self.movement_type not in [
-            self.MovementType.STOCK_IN,
-            self.MovementType.RETURN,
-        ]:
+        if self.movement_type != self.MovementType.STOCK_IN:
             return
-
+        if getattr(self, "_skip_create_serials", False):
+            return
         if not self.to_warehouse:
             return
 
         serial_numbers = self._generate_serial_numbers(self.quantity)
-
         serials = [
             ComponentSerial(
                 company=self.company,
                 component=self.component,
                 warehouse=self.to_warehouse,
                 stock_movement=self,
-                serial_number=serial_number,
+                serial_number=sn,
                 status=ComponentSerial.Status.AVAILABLE,
                 batch_number=self.batch_number,
                 received_date=self.transaction_date,
             )
-            for serial_number in serial_numbers
+            for sn in serial_numbers
         ]
-
         ComponentSerial.objects.bulk_create(serials)
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-
-        date_prefix = timezone.now().strftime("%Y%m%d")
-
-        # Generate batch_number
-        if not self.batch_number:
-            last_batch = ComponentStockMovement.objects.filter(
-                company=self.company,
-                batch_number__startswith=f"BATCH-{date_prefix}-"
-            ).order_by("-id").first()
-
-            if last_batch:
-                try:
-                    last_batch_number = int(last_batch.batch_number.split("-")[-1])
-                except (ValueError, IndexError):
-                    last_batch_number = 0
-            else:
-                last_batch_number = 0
-
-            self.batch_number = f"BATCH-{date_prefix}-{last_batch_number + 1:04d}"
-
-        if not self.transaction_no:
-            prefix_map = {
-                self.MovementType.STOCK_IN: "INW",
-                self.MovementType.STOCK_OUT: "ISS",
-                self.MovementType.TRANSFER: "TRF",
-                self.MovementType.RETURN: "RET",
-                self.MovementType.ADJUSTMENT: "ADJ",
-            }
-            prefix = prefix_map.get(self.movement_type, "MOV")
-
-            last_txn = ComponentStockMovement.objects.filter(
-                company=self.company,
-                movement_type=self.movement_type,
-                transaction_no__startswith=f"{prefix}-"
-            ).order_by("-id").first()
-
-            if last_txn:
-                try:
-                    last_number = int(last_txn.transaction_no.split("-")[-1])
-                except (ValueError, IndexError):
-                    last_number = 0
-            else:
-                last_number = 0
-
-            self.transaction_no = f"{prefix}-{date_prefix}-{last_number + 1:04d}"
-
-        # Use transaction so stock + serials are atomic
-        with transaction.atomic():
-            super().save(*args, **kwargs)
-
-            # Update warehouse stock quantity
-            self._update_warehouse_stock()
-
-            # Create individual serials (only for STOCK_IN / RETURN)
-            self._create_serials()

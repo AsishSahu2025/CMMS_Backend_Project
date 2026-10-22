@@ -3521,6 +3521,7 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         if not to_shelf_id:
             missing.append("destination_shelf")
 
+
         if missing:
             return Response(
                 {

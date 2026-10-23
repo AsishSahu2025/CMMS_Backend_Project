@@ -24,8 +24,11 @@ from .serializers import (
     RawMaterialWarehouseStockSerializer,
     RawMaterialStockMovementSerializer,
     RawMaterialUnitSerializer,
+    RawMaterialInternalTransferSerializer,
+    GoodsReceiptRequestSerializer,
+    RawMaterialMovementUnitSerializer, RawMaterialStockMovementDetailSerializer
 )
-
+from django.shortcuts import get_object_or_404
 import pandas as pd
 
 from django.http import HttpResponse
@@ -38,299 +41,16 @@ from rest_framework.pagination import PageNumberPagination
 from suppliers.models import Supplier
 from rest_framework import generics
 from rest_framework.exceptions import NotFound
-
-# class RawMaterialListCreateView(APIView):
-#     permission_classes = [IsAuthenticated]
-
-#     def get(self, request):
-#         queryset = RawMaterial.objects.filter(company=request.user).prefetch_related(
-#             "warehouse_stocks",
-#             "stock_movements",
-#         )
-
-#         search = request.query_params.get("search")
-#         material_type = request.query_params.get("material_type")
-#         unit = request.query_params.get("unit")
-#         is_active = request.query_params.get("is_active")
-
-#         if search:
-#             search = search.strip()
-
-#             if len(search) > 100:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Search value cannot exceed 100 characters.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if search:
-#                 queryset = queryset.filter(
-#                     Q(name__icontains=search)
-#                     | Q(code__icontains=search)
-#                     | Q(material_type__icontains=search)
-#                     | Q(grade__icontains=search)
-#                     | Q(manufacturer__icontains=search)
-#                     | Q(part_number__icontains=search)
-#                     | Q(supplier__icontains=search)
-#                 )
-
-#         if is_active is not None:
-#             if is_active.lower() not in ["true", "false"]:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Invalid is_active value. Use true or false.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             queryset = queryset.filter(is_active=is_active.lower() == "true")
-
-#         if material_type:
-#             queryset = queryset.filter(material_type=material_type)
-
-#         if unit:
-#             queryset = queryset.filter(unit=unit)
-
-#         serializer = RawMaterialSerializer(queryset, many=True)
-
-#         return Response(
-#             {
-#                 "success": True,
-#                 "message": "Raw materials retrieved successfully.",
-#                 "data": serializer.data,
-#             },
-#             status=status.HTTP_200_OK,
-#         )
-
-#     @transaction.atomic
-#     def post(self, request):
-#         serializer = RawMaterialSerializer(data=request.data)
-
-#         if not serializer.is_valid():
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Raw material creation failed.",
-#                     "errors": serializer.errors,
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         data = serializer.validated_data.copy()
-
-#         name = data.get("name")
-
-#         if not name or not name.strip():
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Raw material name is required.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if RawMaterial.objects.filter(
-#             company=request.user,
-#             name__iexact=name.strip(),
-#             is_active=True,
-#         ).exists():
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "A raw material with this name already exists.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         warehouse = data.pop("warehouse", None)
-#         department = data.pop("department", None)
-#         rack = data.pop("rack", None)
-#         shelf = data.pop("shelf", None)
-
-#         quantity = data.pop("quantity", 0)
-#         reserved_quantity = data.pop("reserved_quantity", 0)
-#         unit_cost = data.pop("unit_cost", 0)
-#         reorder_level = data.pop("reorder_level", 0)
-#         maximum_stock_level = data.pop("maximum_stock_level", 0)
-#         remarks = data.pop("remarks", None)
-
-#         if quantity < 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Quantity cannot be negative.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if reserved_quantity < 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Reserved quantity cannot be negative.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if reserved_quantity > quantity:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Reserved quantity cannot be greater than quantity.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if reorder_level < 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Reorder level cannot be negative.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if maximum_stock_level < 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Maximum stock level cannot be negative.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if maximum_stock_level and reorder_level > maximum_stock_level:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Reorder level cannot be greater than maximum stock level.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if unit_cost < 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Unit cost cannot be negative.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if department and not warehouse:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Warehouse is required when department is provided.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if rack and not warehouse:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Warehouse is required when rack is provided.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if shelf and not rack:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Rack is required when shelf is provided.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if warehouse and warehouse.company != request.user:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Warehouse does not belong to the authenticated company.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if department and department.warehouse_id != warehouse.id:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Department must belong to the selected warehouse.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if rack and rack.warehouse_id != warehouse.id:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Rack must belong to the selected warehouse.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if shelf and shelf.rack_id != rack.id:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Shelf must belong to the selected rack.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         raw_material = RawMaterial.objects.create(
-#             company=request.user,
-#             warehouse=warehouse,
-#             department=department,
-#             rack=rack,
-#             shelf=shelf,
-#             **data,
-#         )
-
-#         if warehouse:
-#             RawMaterialWarehouseStock.objects.create(
-#                 raw_material=raw_material,
-#                 warehouse=warehouse,
-#                 department=department,
-#                 rack=rack,
-#                 shelf=shelf,
-#                 quantity=quantity,
-#                 reserved_quantity=reserved_quantity,
-#                 unit_cost=unit_cost,
-#                 reorder_level=reorder_level,
-#                 maximum_stock_level=maximum_stock_level,
-#             )
-
-#             if quantity > 0:
-#                 RawMaterialStockMovement.objects.create(
-#                     company=request.user,
-#                     raw_material=raw_material,
-#                     movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
-#                     to_warehouse=warehouse,
-#                     quantity=quantity,
-#                     remarks=remarks,
-#                 )
-
-#         raw_material.refresh_from_db()
-
-#         response_serializer = RawMaterialSerializer(raw_material)
-
-#         return Response(
-#             {
-#                 "success": True,
-#                 "message": "Raw material created successfully.",
-#                 "data": response_serializer.data,
-#             },
-#             status=status.HTTP_201_CREATED,
-#         )
-
-
+from datetime import date
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.db.models import F
+from decimal import Decimal, ROUND_HALF_UP
 import json
+from django.db.models import Prefetch, Q
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, ValidationError
+
 
 
 class RawMaterialListCreateView(APIView):
@@ -777,6 +497,27 @@ class RawMaterialDetailView(APIView):
                         # Update aggregate stock fields.
                         stock.department_id = department_id
 
+                        # Calculate cost only for newly added units.
+
+                        incoming_unit_cost = Decimal(
+                            str(item.get("unit_cost", stock.unit_cost))
+                        )
+
+                        added_stock_cost = (
+                            Decimal(difference) * incoming_unit_cost
+                        ).quantize(
+                            Decimal("0.01"),
+                            rounding=ROUND_HALF_UP,
+                        )
+
+                        stock.total_cost = (
+                            Decimal(str(stock.total_cost)) + added_stock_cost
+                        ).quantize(
+                            Decimal("0.01"),
+                            rounding=ROUND_HALF_UP,
+                        )
+
+                        # Keep your original field-update logic unchanged.
                         for field in (
                             "quantity",
                             "reserved_quantity",
@@ -788,6 +529,7 @@ class RawMaterialDetailView(APIView):
                                 setattr(stock, field, item[field])
 
                         stock.save()
+
 
                         # Update existing available units only when
                         # location/cost values were explicitly supplied.
@@ -810,9 +552,10 @@ class RawMaterialDetailView(APIView):
 
                                 unit.save()
 
-                        # Create one unit record for each added quantity.
+                        created_units = []
+
                         for _ in range(difference):
-                            RawMaterialUnit.objects.create(
+                            unit = RawMaterialUnit.objects.create(
                                 raw_material=raw_material,
                                 warehouse_stock=stock,
                                 quantity=1,
@@ -821,6 +564,52 @@ class RawMaterialDetailView(APIView):
                                 unit_cost=stock.unit_cost,
                                 status=RawMaterialUnit.Status.AVAILABLE,
                             )
+                            created_units.append(unit)
+
+                        
+                        # Create a Stock In movement only when new units are added.
+                        if created_units:
+                            movement_date = timezone.localdate()
+
+                            transaction_number = generate_transaction_number(
+                                RawMaterialStockMovement.MovementType.STOCK_IN,
+                                movement_date,
+                            )
+
+                            incoming_cost = sum(
+                                (
+                                    Decimal(str(unit.quantity))
+                                    * Decimal(str(unit.unit_cost))
+                                    for unit in created_units
+                                ),
+                                Decimal("0.00"),
+                            ).quantize(
+                                Decimal("0.01"),
+                                rounding=ROUND_HALF_UP,
+                            )
+
+                            movement = RawMaterialStockMovement.objects.create(
+                                transaction_number=transaction_number,
+                                company=request.user,
+                                raw_material=raw_material,
+                                movement_type=RawMaterialStockMovement.MovementType.STOCK_IN,
+                                status=RawMaterialStockMovement.Status.COMPLETED,
+                                from_warehouse=None,
+                                to_warehouse=stock.warehouse,
+                                supplier=None,
+                                transaction_date=movement_date,
+                                quantity=len(created_units),
+                                unit_cost=(
+                                    incoming_cost / Decimal(len(created_units))
+                                ).quantize(
+                                    Decimal("0.01"),
+                                    rounding=ROUND_HALF_UP,
+                                ),
+                                remarks="Stock quantity increased through raw material update.",
+                            )
+
+                            movement.units.set(created_units)
+
 
         except (ValueError, TypeError) as exc:
             return Response(
@@ -883,908 +672,8 @@ class RawMaterialDetailView(APIView):
         )
 
 
-# @transaction.atomic
-# def put(self, request, pk):
-#     raw_material = self.get_object(request, pk)
 
-#     if not raw_material:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Raw material not found.",
-#             },
-#             status=status.HTTP_404_NOT_FOUND,
-#         )
 
-#     stock_fields = [
-#         "quantity",
-#         "reserved_quantity",
-#         "unit_cost",
-#         "reorder_level",
-#         "maximum_stock_level",
-#     ]
-
-#     movement_fields = [
-#         "movement_type",
-#         "movement_quantity",
-#         "remarks",
-#     ]
-
-#     data = {
-#         key: request.data.get(key)
-#         for key in request.data
-#         if key not in stock_fields + movement_fields
-#     }
-
-#     quantity = request.data.get("quantity")
-#     reserved_quantity = request.data.get("reserved_quantity")
-#     reorder_level = request.data.get("reorder_level")
-#     maximum_stock_level = request.data.get("maximum_stock_level")
-#     unit_cost = request.data.get("unit_cost")
-
-#     movement_type = request.data.get("movement_type")
-#     movement_quantity = request.data.get("movement_quantity")
-#     remarks = request.data.get("remarks")
-
-#     serializer = RawMaterialSerializer(
-#         raw_material,
-#         data=data,
-#         context={"request": request},
-#     )
-
-#     if not serializer.is_valid():
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Raw material update failed.",
-#                 "errors": serializer.errors,
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     name = serializer.validated_data.get("name")
-
-#     if name is not None:
-#         name = name.strip()
-
-#         if not name:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Raw material name cannot be blank.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if (
-#             RawMaterial.objects.filter(
-#                 company=request.user,
-#                 name__iexact=name,
-#                 is_active=True,
-#             )
-#             .exclude(id=raw_material.id)
-#             .exists()
-#         ):
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "A raw material with this name already exists.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#     warehouse = serializer.validated_data.get(
-#         "warehouse",
-#         raw_material.warehouse,
-#     )
-
-#     department = serializer.validated_data.get(
-#         "department",
-#         raw_material.department,
-#     )
-
-#     rack = serializer.validated_data.get(
-#         "rack",
-#         raw_material.rack,
-#     )
-
-#     shelf = serializer.validated_data.get(
-#         "shelf",
-#         raw_material.shelf,
-#     )
-
-#     if warehouse and warehouse.company != request.user:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse does not belong to your company.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if department and not warehouse:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse is required when department is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if rack and not warehouse:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse is required when rack is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if shelf and not rack:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Rack is required when shelf is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if department and (not warehouse or department.warehouse_id != warehouse.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Department must belong to the selected warehouse.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if rack and (not warehouse or rack.warehouse_id != warehouse.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Rack must belong to the selected warehouse.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if shelf and (not rack or shelf.rack_id != rack.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Shelf must belong to the selected rack.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     stock = RawMaterialWarehouseStock.objects.filter(
-#         raw_material=raw_material,
-#         warehouse=warehouse,
-#     ).first()
-
-#     current_quantity = stock.quantity if stock else 0
-#     current_reserved_quantity = stock.reserved_quantity if stock else 0
-#     current_reorder_level = stock.reorder_level if stock else 0
-#     current_maximum_stock_level = stock.maximum_stock_level if stock else 0
-#     current_unit_cost = stock.unit_cost if stock else 0
-
-#     try:
-#         final_quantity = int(quantity) if quantity is not None else current_quantity
-
-#         final_reserved_quantity = (
-#             int(reserved_quantity)
-#             if reserved_quantity is not None
-#             else current_reserved_quantity
-#         )
-
-#         final_reorder_level = (
-#             int(reorder_level)
-#             if reorder_level is not None
-#             else current_reorder_level
-#         )
-
-#         final_maximum_stock_level = (
-#             int(maximum_stock_level)
-#             if maximum_stock_level is not None
-#             else current_maximum_stock_level
-#         )
-
-#         final_unit_cost = (
-#             float(unit_cost) if unit_cost is not None else float(current_unit_cost)
-#         )
-
-#     except (TypeError, ValueError):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Invalid stock value. Quantity, reserved quantity, reorder level and maximum stock level must be numeric.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_quantity < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Quantity cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reserved_quantity < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reserved quantity cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reserved_quantity > final_quantity:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reserved quantity cannot be greater than quantity.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reorder_level < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reorder level cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_maximum_stock_level < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Maximum stock level cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if (
-#         final_maximum_stock_level
-#         and final_reorder_level > final_maximum_stock_level
-#     ):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reorder level cannot be greater than maximum stock level.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_unit_cost < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Unit cost cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if warehouse:
-#         duplicate_stock = RawMaterialWarehouseStock.objects.filter(
-#             raw_material=raw_material,
-#             warehouse=warehouse,
-#         )
-
-#         if stock:
-#             duplicate_stock = duplicate_stock.exclude(id=stock.id)
-
-#         if duplicate_stock.exists():
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Stock for this raw material already exists in the selected warehouse.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#     valid_movement_types = [
-#         choice[0] for choice in RawMaterialStockMovement.MovementType.choices
-#     ]
-
-#     if movement_type:
-#         if movement_type not in valid_movement_types:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Invalid movement type.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_quantity is None:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity is required when movement type is provided.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         try:
-#             movement_quantity_value = int(movement_quantity)
-#         except (TypeError, ValueError):
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity must be a valid number.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_quantity_value <= 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity must be greater than zero.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_type == RawMaterialStockMovement.MovementType.STOCK_OUT:
-#             available_quantity = current_quantity - current_reserved_quantity
-
-#             if movement_quantity_value > available_quantity:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Movement quantity cannot be greater than available quantity.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#     elif movement_quantity is not None:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Movement type is required when movement quantity is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if remarks is not None and not str(remarks).strip():
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Remarks cannot be blank.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     raw_material = serializer.save(
-#         company=request.user,
-#     )
-
-#     if warehouse:
-#         if stock:
-#             stock.department = department
-#             stock.rack = rack
-#             stock.shelf = shelf
-
-#             if quantity is not None:
-#                 stock.quantity = final_quantity
-
-#             if reserved_quantity is not None:
-#                 stock.reserved_quantity = final_reserved_quantity
-
-#             if unit_cost is not None:
-#                 stock.unit_cost = unit_cost
-
-#             if reorder_level is not None:
-#                 stock.reorder_level = final_reorder_level
-
-#             if maximum_stock_level is not None:
-#                 stock.maximum_stock_level = final_maximum_stock_level
-
-#             stock.save()
-
-#         else:
-#             stock = RawMaterialWarehouseStock.objects.create(
-#                 raw_material=raw_material,
-#                 warehouse=warehouse,
-#                 department=department,
-#                 rack=rack,
-#                 shelf=shelf,
-#                 quantity=final_quantity,
-#                 reserved_quantity=final_reserved_quantity,
-#                 unit_cost=unit_cost or 0,
-#                 reorder_level=final_reorder_level,
-#                 maximum_stock_level=final_maximum_stock_level,
-#             )
-
-#     if movement_type and movement_quantity:
-#         RawMaterialStockMovement.objects.create(
-#             company=request.user,
-#             raw_material=raw_material,
-#             movement_type=movement_type,
-#             to_warehouse=(
-#                 warehouse
-#                 if movement_type == RawMaterialStockMovement.MovementType.STOCK_IN
-#                 else None
-#             ),
-#             from_warehouse=(
-#                 warehouse
-#                 if movement_type == RawMaterialStockMovement.MovementType.STOCK_OUT
-#                 else None
-#             ),
-#             quantity=int(movement_quantity),
-#             remarks=remarks,
-#         )
-
-#     raw_material.refresh_from_db()
-
-#     response_serializer = RawMaterialSerializer(
-#         raw_material,
-#         context={"request": request},
-#     )
-
-#     return Response(
-#         {
-#             "success": True,
-#             "message": "Raw material updated successfully.",
-#             "data": response_serializer.data,
-#         },
-#         status=status.HTTP_200_OK,
-#     )
-
-# @transaction.atomic
-# def patch(self, request, pk):
-#     raw_material = self.get_object(request, pk)
-
-#     if not raw_material:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Raw material not found.",
-#             },
-#             status=status.HTTP_404_NOT_FOUND,
-#         )
-
-#     stock_fields = [
-#         "quantity",
-#         "reserved_quantity",
-#         "unit_cost",
-#         "reorder_level",
-#         "maximum_stock_level",
-#     ]
-
-#     movement_fields = [
-#         "movement_type",
-#         "movement_quantity",
-#         "remarks",
-#     ]
-
-#     data = {
-#         key: request.data.get(key)
-#         for key in request.data
-#         if key not in stock_fields + movement_fields
-#     }
-
-#     quantity = request.data.get("quantity")
-#     reserved_quantity = request.data.get("reserved_quantity")
-#     reorder_level = request.data.get("reorder_level")
-#     maximum_stock_level = request.data.get("maximum_stock_level")
-#     unit_cost = request.data.get("unit_cost")
-
-#     movement_type = request.data.get("movement_type")
-#     movement_quantity = request.data.get("movement_quantity")
-#     remarks = request.data.get("remarks")
-
-#     serializer = RawMaterialSerializer(
-#         raw_material,
-#         data=data,
-#         partial=True,
-#         context={"request": request},
-#     )
-
-#     if not serializer.is_valid():
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Raw material update failed.",
-#                 "errors": serializer.errors,
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     name = serializer.validated_data.get("name")
-
-#     if name is not None:
-#         name = name.strip()
-
-#         if not name:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Raw material name cannot be blank.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if (
-#             RawMaterial.objects.filter(
-#                 company=request.user,
-#                 name__iexact=name,
-#                 is_active=True,
-#             )
-#             .exclude(id=raw_material.id)
-#             .exists()
-#         ):
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "A raw material with this name already exists.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#     warehouse = serializer.validated_data.get(
-#         "warehouse",
-#         raw_material.warehouse,
-#     )
-
-#     department = serializer.validated_data.get(
-#         "department",
-#         raw_material.department,
-#     )
-
-#     rack = serializer.validated_data.get(
-#         "rack",
-#         raw_material.rack,
-#     )
-
-#     shelf = serializer.validated_data.get(
-#         "shelf",
-#         raw_material.shelf,
-#     )
-
-#     if warehouse and warehouse.company != request.user:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse does not belong to your company.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if department and not warehouse:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse is required when department is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if rack and not warehouse:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Warehouse is required when rack is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if shelf and not rack:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Rack is required when shelf is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if department and (not warehouse or department.warehouse_id != warehouse.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Department must belong to the selected warehouse.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if rack and (not warehouse or rack.warehouse_id != warehouse.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Rack must belong to the selected warehouse.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if shelf and (not rack or shelf.rack_id != rack.id):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Shelf must belong to the selected rack.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     stock = RawMaterialWarehouseStock.objects.filter(
-#         raw_material=raw_material,
-#         warehouse=warehouse,
-#     ).first()
-
-#     current_quantity = stock.quantity if stock else 0
-#     current_reserved_quantity = stock.reserved_quantity if stock else 0
-#     current_reorder_level = stock.reorder_level if stock else 0
-#     current_maximum_stock_level = stock.maximum_stock_level if stock else 0
-#     current_unit_cost = stock.unit_cost if stock else 0
-
-#     try:
-#         final_quantity = int(quantity) if quantity is not None else current_quantity
-
-#         final_reserved_quantity = (
-#             int(reserved_quantity)
-#             if reserved_quantity is not None
-#             else current_reserved_quantity
-#         )
-
-#         final_reorder_level = (
-#             int(reorder_level)
-#             if reorder_level is not None
-#             else current_reorder_level
-#         )
-
-#         final_maximum_stock_level = (
-#             int(maximum_stock_level)
-#             if maximum_stock_level is not None
-#             else current_maximum_stock_level
-#         )
-
-#         final_unit_cost = (
-#             float(unit_cost) if unit_cost is not None else float(current_unit_cost)
-#         )
-
-#     except (TypeError, ValueError):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Invalid stock value. Quantity, reserved quantity, reorder level and maximum stock level must be numeric.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_quantity < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Quantity cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reserved_quantity < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reserved quantity cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reserved_quantity > final_quantity:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reserved quantity cannot be greater than quantity.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_reorder_level < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reorder level cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_maximum_stock_level < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Maximum stock level cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if (
-#         final_maximum_stock_level
-#         and final_reorder_level > final_maximum_stock_level
-#     ):
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Reorder level cannot be greater than maximum stock level.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if final_unit_cost < 0:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Unit cost cannot be negative.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if warehouse:
-#         duplicate_stock = RawMaterialWarehouseStock.objects.filter(
-#             raw_material=raw_material,
-#             warehouse=warehouse,
-#         )
-
-#         if stock:
-#             duplicate_stock = duplicate_stock.exclude(id=stock.id)
-
-#         if duplicate_stock.exists():
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Stock for this raw material already exists in the selected warehouse.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#     valid_movement_types = [
-#         choice[0] for choice in RawMaterialStockMovement.MovementType.choices
-#     ]
-
-#     if movement_type:
-#         if movement_type not in valid_movement_types:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Invalid movement type.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_quantity is None:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity is required when movement type is provided.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         try:
-#             movement_quantity_value = int(movement_quantity)
-#         except (TypeError, ValueError):
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity must be a valid number.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_quantity_value <= 0:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "Movement quantity must be greater than zero.",
-#                 },
-#                 status=status.HTTP_400_BAD_REQUEST,
-#             )
-
-#         if movement_type == RawMaterialStockMovement.MovementType.STOCK_OUT:
-#             available_quantity = current_quantity - current_reserved_quantity
-
-#             if movement_quantity_value > available_quantity:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Movement quantity cannot be greater than available quantity.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#     elif movement_quantity is not None:
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Movement type is required when movement quantity is provided.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     if remarks is not None and not str(remarks).strip():
-#         return Response(
-#             {
-#                 "success": False,
-#                 "message": "Remarks cannot be blank.",
-#             },
-#             status=status.HTTP_400_BAD_REQUEST,
-#         )
-
-#     raw_material = serializer.save(
-#         company=request.user,
-#     )
-
-#     if warehouse:
-#         if stock:
-#             stock.department = department
-#             stock.rack = rack
-#             stock.shelf = shelf
-
-#             if quantity is not None:
-#                 stock.quantity = final_quantity
-
-#             if reserved_quantity is not None:
-#                 stock.reserved_quantity = final_reserved_quantity
-
-#             if unit_cost is not None:
-#                 stock.unit_cost = unit_cost
-
-#             if reorder_level is not None:
-#                 stock.reorder_level = final_reorder_level
-
-#             if maximum_stock_level is not None:
-#                 stock.maximum_stock_level = final_maximum_stock_level
-
-#             stock.save()
-
-#         else:
-#             stock = RawMaterialWarehouseStock.objects.create(
-#                 raw_material=raw_material,
-#                 warehouse=warehouse,
-#                 department=department,
-#                 rack=rack,
-#                 shelf=shelf,
-#                 quantity=final_quantity,
-#                 reserved_quantity=final_reserved_quantity,
-#                 unit_cost=unit_cost or 0,
-#                 reorder_level=final_reorder_level,
-#                 maximum_stock_level=final_maximum_stock_level,
-#             )
-
-#     if movement_type and movement_quantity:
-#         RawMaterialStockMovement.objects.create(
-#             company=request.user,
-#             raw_material=raw_material,
-#             movement_type=movement_type,
-#             to_warehouse=(
-#                 warehouse
-#                 if movement_type == RawMaterialStockMovement.MovementType.STOCK_IN
-#                 else None
-#             ),
-#             from_warehouse=(
-#                 warehouse
-#                 if movement_type == RawMaterialStockMovement.MovementType.STOCK_OUT
-#                 else None
-#             ),
-#             quantity=int(movement_quantity),
-#             remarks=remarks,
-#         )
-
-#     raw_material.refresh_from_db()
-
-#     response_serializer = RawMaterialSerializer(
-#         raw_material,
-#         context={"request": request},
-#     )
-
-#     return Response(
-#         {
-#             "success": True,
-#             "message": "Raw material updated successfully.",
-#             "data": response_serializer.data,
-#         },
-#         status=status.HTTP_200_OK,
-#     )
 
 # ========================================================
 # Raw Material Warehouse Stock Views
@@ -2766,61 +1655,6 @@ class RawMaterialStockMovementListCreateView(APIView):
 # ========================================================
 # Raw Material Stock Movement Detail Views
 # ========================================================
-# class RawMaterialMovementListView(generics.ListAPIView):
-#     serializer_class = RawMaterialStockMovementSerializer
-#     permission_classes = [IsAuthenticated]
-
-#     def get_queryset(self):
-#         print("URL kwargs:", self.kwargs)
-#         print("Requested raw material ID:", self.kwargs.get("pk"))
-#         print("Logged-in user:", self.request.user)
-#         print("User company ID:", getattr(self.request.user, "company_id", None))
-#         company_id = getattr(
-#             self.request.user,
-#             "id",
-#             None,
-#         )
-
-#         if not company_id:
-#             return RawMaterialStockMovement.objects.none()
-
-#         raw_material_id = self.kwargs["raw_material_id"]
-
-#         material = RawMaterial.objects.filter(
-#             pk=raw_material_id,
-#             company_id=company_id,
-#         ).first()
-
-#         if material is None:
-#             raise NotFound(
-#                 "Raw material not found for your company."
-#             )
-
-
-#         return (
-#             RawMaterialStockMovement.objects
-#             .filter(
-#                 company_id=company_id,
-#                 raw_material_id=material.pk,
-#             )
-#             .select_related(
-#                 "raw_material",
-#                 "supplier",
-#                 "from_warehouse",
-#                 "to_warehouse",
-#                 "document",
-#             )
-#             .order_by("-created_at")
-#         )
-
-
-from django.shortcuts import get_object_or_404
-from rest_framework import generics
-from rest_framework.permissions import IsAuthenticated
-
-from .models import RawMaterial, RawMaterialStockMovement
-from .serializers import RawMaterialStockMovementSerializer
-
 
 class RawMaterialMovementListView(generics.ListAPIView):
     serializer_class = RawMaterialStockMovementSerializer
@@ -2927,15 +1761,7 @@ class RawMaterialMovementListView(generics.ListAPIView):
         )
 
 
-from django.db.models import Prefetch, Q
-from rest_framework import status
-from rest_framework.response import Response
 
-from .models import (
-    RawMaterialStockMovement,
-    RawMaterialUnit,
-)
-from .serializers import RawMaterialMovementUnitSerializer
 
 
 def get_raw_material_movement_units(request, movement_type):
@@ -3218,122 +2044,9 @@ class RawMaterialStockOutListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-
-        queryset = (
-            RawMaterialStockMovement.objects.filter(company=request.user)
-            .exclude(
-                movement_type__in=[
-                    RawMaterialStockMovement.MovementType.STOCK_IN,
-                    RawMaterialStockMovement.MovementType.ADJUSTMENT,
-                ]
-            )
-            .select_related(
-                "raw_material",
-                "from_warehouse",
-                "to_warehouse",
-                "supplier",
-            )
-            .prefetch_related("units")
-            .order_by("-created_at", "-id")
-        )
-
-        movement_type = request.query_params.get("movement_type")
-        if movement_type:
-            queryset = queryset.filter(movement_type__iexact=movement_type)
-
-        raw_material = request.query_params.get("raw_material")
-        if raw_material:
-            queryset = queryset.filter(raw_material_id=raw_material)
-
-        from_warehouse = request.query_params.get("from_warehouse")
-        if from_warehouse:
-            queryset = queryset.filter(from_warehouse_id=from_warehouse)
-
-        to_warehouse = request.query_params.get("to_warehouse")
-        if to_warehouse:
-            queryset = queryset.filter(to_warehouse_id=to_warehouse)
-
-        search = request.query_params.get("search")
-        if search:
-            search = search.strip()
-            if len(search) > 100:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot exceed 100 characters.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not search:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Search cannot be blank.",
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            queryset = queryset.filter(
-                Q(raw_material__name__icontains=search)
-                | Q(raw_material__code__icontains=search)
-                | Q(transaction_number__icontains=search)
-                | Q(batch_number__icontains=search)
-                | Q(remarks__icontains=search)
-            )
-
-        data = []
-        for mov in queryset:
-            units = [
-                {
-                    "id": u.id,
-                    "unit_code": u.unit_code,
-                    "status": getattr(u, "status", None),
-                }
-                for u in mov.units.all()
-            ]
-
-            data.append(
-                {
-                    "id": mov.id,
-                    "transaction_number": mov.transaction_number,
-                    "movement_type": mov.movement_type,
-                    "status": mov.status,
-                    "raw_material": mov.raw_material_id,
-                    "raw_material_code": mov.raw_material.code,
-                    "raw_material_name": mov.raw_material.name,
-                    "from_warehouse": mov.from_warehouse_id,
-                    "from_warehouse_name": (
-                        mov.from_warehouse.name if mov.from_warehouse else None
-                    ),
-                    "to_warehouse": mov.to_warehouse_id,
-                    "to_warehouse_name": (
-                        mov.to_warehouse.name if mov.to_warehouse else None
-                    ),
-                    "supplier": mov.supplier_id,
-                    "supplier_name": mov.supplier.name if mov.supplier else None,
-                    "quantity": mov.quantity,
-                    "unit_cost": str(mov.unit_cost),
-                    "po_number": mov.po_number,
-                    "invoice_number": mov.invoice_number,
-                    "batch_number": mov.batch_number,
-                    "transaction_date": mov.transaction_date,
-                    "remarks": mov.remarks,
-                    "units": units,
-                    "unit_count": len(units),
-                    "created_at": mov.created_at,
-                }
-            )
-
-        return Response(
-            {
-                "success": True,
-                "message": (
-                    "Raw material movements retrieved successfully "
-                    "(excluding Stock In & Adjustment)."
-                ),
-                "count": len(data),
-                "data": data,
-            },
-            status=status.HTTP_200_OK,
+        return get_raw_material_movement_units(
+            request,
+            RawMaterialStockMovement.MovementType.STOCK_OUT,
         )
 
     def post(self, request):
@@ -3442,344 +2155,6 @@ class RawMaterialStockOutListCreateView(APIView):
 # =========================================================
 # Raw Material Warehouse Stock Export and Import Views
 # =========================================================
-
-
-# class RawMaterialWarehouseStockExportView(APIView):
-#     permission_classes = [IsAuthenticated]
-
-#     def get(self, request):
-
-#         stocks = RawMaterialWarehouseStock.objects.filter(
-#             raw_material__company=request.user
-#         ).select_related(
-#             "raw_material",
-#             "warehouse",
-#             "department",
-#             "rack",
-#             "shelf",
-#         )
-
-#         raw_material = request.query_params.get("raw_material")
-#         warehouse = request.query_params.get("warehouse")
-
-#         if raw_material:
-#             if not RawMaterial.objects.filter(
-#                 id=raw_material, company=request.user
-#             ).exists():
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Invalid raw material.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             stocks = stocks.filter(raw_material_id=raw_material)
-
-#         if warehouse:
-#             if not Warehouse.objects.filter(
-#                 id=warehouse, company=request.user
-#             ).exists():
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Invalid warehouse.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             stocks = stocks.filter(warehouse_id=warehouse)
-
-#         data = []
-
-#         for stock in stocks:
-
-#             if stock.quantity < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Stock quantity cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.reserved_quantity < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reserved quantity cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.reserved_quantity > stock.quantity:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reserved quantity cannot be greater than quantity.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.reorder_level < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reorder level cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.maximum_stock_level < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Maximum stock level cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if (
-#                 stock.maximum_stock_level
-#                 and stock.reorder_level > stock.maximum_stock_level
-#             ):
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reorder level cannot be greater than maximum stock level.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.unit_cost < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Unit cost cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             data.append(
-#                 {
-#                     "raw_material": stock.raw_material.name,
-#                     "raw_material_code": stock.raw_material.code,
-#                     "warehouse": stock.warehouse.name,
-#                     "department": stock.department.name if stock.department else "",
-#                     "rack": stock.rack.name if stock.rack else "",
-#                     "shelf": stock.shelf.name if stock.shelf else "",
-#                     "quantity": stock.quantity,
-#                     "reserved_quantity": stock.reserved_quantity,
-#                     "reorder_level": stock.reorder_level,
-#                     "maximum_stock_level": stock.maximum_stock_level,
-#                     "unit_cost": stock.unit_cost,
-#                     "total_cost": stock.total_cost,
-#                 }
-#             )
-
-#         if not data:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": "No raw material warehouse stock found to export.",
-#                 },
-#                 status=status.HTTP_404_NOT_FOUND,
-#             )
-
-#         df = pd.DataFrame(data)
-
-#         response = HttpResponse(
-#             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-#         )
-
-#         response["Content-Disposition"] = (
-#             'attachment; filename="raw_material_warehouse_stock.xlsx"'
-#         )
-
-#         df.to_excel(response, index=False)
-
-#         return response
-
-
-# class RawMaterialWarehouseStockExportView(APIView):
-#     permission_classes = [IsAuthenticated]
-
-#     def get(self, request):
-#         stocks = (
-#             RawMaterialWarehouseStock.objects
-#             .filter(raw_material__company=request.user)
-#             .select_related(
-#                 "raw_material",
-#                 "warehouse",
-#                 "department",
-#             )
-#         )
-
-#         raw_material = request.query_params.get("raw_material")
-#         warehouse = request.query_params.get("warehouse")
-
-#         # Filter by raw material
-#         if raw_material:
-#             if not RawMaterial.objects.filter(
-#                 id=raw_material,
-#                 company=request.user,
-#             ).exists():
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Invalid raw material.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             stocks = stocks.filter(raw_material_id=raw_material)
-
-#         # Filter by warehouse
-#         if warehouse:
-#             if not Warehouse.objects.filter(
-#                 id=warehouse,
-#                 company=request.user,
-#             ).exists():
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Invalid warehouse.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             stocks = stocks.filter(warehouse_id=warehouse)
-
-#         data = []
-
-#         for stock in stocks:
-#             # Validate quantity
-#             if stock.quantity < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Stock quantity cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             # Validate reserved quantity
-#             if stock.reserved_quantity < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reserved quantity cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if stock.reserved_quantity > stock.quantity:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": (
-#                             "Reserved quantity cannot be greater "
-#                             "than quantity."
-#                         ),
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             # Validate reorder level
-#             if stock.reorder_level < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Reorder level cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             # Validate maximum stock level
-#             if stock.maximum_stock_level < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": (
-#                             "Maximum stock level cannot be negative."
-#                         ),
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             if (
-#                 stock.maximum_stock_level
-#                 and stock.reorder_level > stock.maximum_stock_level
-#             ):
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": (
-#                             "Reorder level cannot be greater than "
-#                             "maximum stock level."
-#                         ),
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             # Validate unit cost
-#             if stock.unit_cost < 0:
-#                 return Response(
-#                     {
-#                         "success": False,
-#                         "message": "Unit cost cannot be negative.",
-#                     },
-#                     status=status.HTTP_400_BAD_REQUEST,
-#                 )
-
-#             data.append(
-#                 {
-#                     "raw_material": stock.raw_material.name,
-#                     "raw_material_code": stock.raw_material.code,
-#                     "warehouse": stock.warehouse.name,
-#                     "department": (
-#                         stock.department.name
-#                         if stock.department
-#                         else ""
-#                     ),
-#                     "quantity": stock.quantity,
-#                     "reserved_quantity": stock.reserved_quantity,
-#                     "available_quantity": stock.available_quantity,
-#                     "reorder_level": stock.reorder_level,
-#                     "maximum_stock_level": stock.maximum_stock_level,
-#                     "unit_cost": float(stock.unit_cost),
-#                     "total_cost": float(stock.total_cost),
-#                 }
-#             )
-
-#         if not data:
-#             return Response(
-#                 {
-#                     "success": False,
-#                     "message": (
-#                         "No raw material warehouse stock found to export."
-#                     ),
-#                 },
-#                 status=status.HTTP_404_NOT_FOUND,
-#             )
-
-#         df = pd.DataFrame(data)
-
-#         response = HttpResponse(
-#             content_type=(
-#                 "application/vnd.openxmlformats-officedocument."
-#                 "spreadsheetml.sheet"
-#             )
-#         )
-
-#         response["Content-Disposition"] = (
-#             'attachment; filename="raw_material_warehouse_stock.xlsx"'
-#         )
-
-#         df.to_excel(response, index=False)
-
-#         return response
-
 
 class RawMaterialWarehouseStockExportView(APIView):
     permission_classes = [IsAuthenticated]
@@ -4286,29 +2661,7 @@ class RawMaterialUnitListView(APIView):
         )
 
 
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
-from rest_framework import status
-from rest_framework.exceptions import ValidationError
 
-from .models import (
-    RawMaterial,
-    Warehouse,
-    WarehouseDepartment,
-    Rack,
-    Shelf,
-)
-from .serializers import GoodsReceiptRequestSerializer
-
-# Import Supplier from the app where your Supplier model is defined.
-# from your_supplier_app.models import Supplier
-
-
-from django.db import transaction
-from django.db.models import Max
-from django.utils import timezone
-from decimal import Decimal, ROUND_HALF_UP
 
 
 def generate_transaction_number(movement_type, transaction_date=None):
@@ -4344,13 +2697,7 @@ def generate_transaction_number(movement_type, transaction_date=None):
 
 
 @transaction.atomic
-def create_goods_receipt(
-    *,
-    company_id,
-    warehouse,
-    raw_material,
-    data,
-):
+def create_goods_receipt(*,company_id,warehouse,raw_material,data):
     """
     Create a Goods Receipt using RawMaterialStockMovement only.
     Update aggregate stock and create/link individual units atomically.
@@ -4447,36 +2794,32 @@ def create_goods_receipt(
             }
         )
 
-    # old_quantity = stock.quantity
-    # new_quantity = old_quantity + quantity
-
-    # # Calculate weighted-average cost for the aggregate stock.
-    # if new_quantity > 0:
-    #     stock.unit_cost = (
-    #         (Decimal(old_quantity) * stock.unit_cost)
-    #         + (Decimal(quantity) * unit_cost)
-    #     ) / Decimal(new_quantity)
-
-    # stock.quantity = new_quantity
-
-    # if department_id is not None and stock.department_id is None:
-    #     stock.department_id = department_id
-
-    # stock.save()
-
     old_quantity = stock.quantity
     old_total_cost = stock.total_cost
 
+    # Calculate the cost of only the newly received material.
+    incoming_cost = (
+        Decimal(quantity) * Decimal(str(unit_cost))
+    ).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+
+    # Add the current transaction to the existing stock.
     new_quantity = old_quantity + quantity
-
-    incoming_cost = Decimal(quantity) * Decimal(str(unit_cost))
-
-    new_total_cost = (Decimal(str(old_total_cost)) + incoming_cost).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
+    new_total_cost = (
+        Decimal(str(old_total_cost)) + incoming_cost
+    ).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
     )
 
     stock.quantity = new_quantity
     stock.total_cost = new_total_cost
+
+    # Do not recalculate or overwrite the existing aggregate unit_cost.
+    stock.save()
+
 
     if new_quantity > 0:
         stock.unit_cost = (new_total_cost / Decimal(new_quantity)).quantize(
@@ -4604,21 +2947,6 @@ class GoodsReceiptCreateView(APIView):
                 }
             )
 
-        # 6. Validate the supplier.
-        # Uncomment after importing your actual Supplier model.
-        #
-        # supplier = Supplier.objects.filter(
-        #     pk=data["supplier_id"],
-        #     company_id=company_id,
-        # ).first()
-        #
-        # if supplier is None:
-        #     raise ValidationError({
-        #         "supplier_id": (
-        #             "Supplier does not exist or does not belong "
-        #             "to your company."
-        #         )
-        #     })
 
         # 7. Validate department belongs to the selected warehouse.
         department_id = data.get("department_id")
@@ -4713,26 +3041,10 @@ class GoodsReceiptCreateView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-        # # No database changes are made in this step.
-        # return Response(
-        #     {
-        #         "success": True,
-        #         "message": "Goods Receipt relationships validated successfully.",
-        #         "warehouse_id": warehouse.pk,
-        #         "raw_material_id": raw_material.pk,
-        #         "data": data,
-        #     },
-        #     status=status.HTTP_200_OK,
-        # )
 
 
-from django.shortcuts import get_object_or_404
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 
-from .models import RawMaterialStockMovement
-from .serializers import RawMaterialStockMovementDetailSerializer
+
 
 
 class RawMaterialStockMovementDetailView(APIView):
@@ -4760,3 +3072,805 @@ class RawMaterialStockMovementDetailView(APIView):
                 "data": serializer.data,
             }
         )
+
+
+
+
+
+class RawMaterialInternalTransferView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = RawMaterialInternalTransferSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        company = request.user
+        transaction_date = (
+            data.get("transaction_date") or timezone.localdate()
+        )
+
+        try:
+            with transaction.atomic():
+
+                # 1. Validate material and warehouses.
+                material = RawMaterial.objects.get(
+                    id=data["raw_material"],
+                    company=company,
+                )
+
+                source_warehouse = Warehouse.objects.get(
+                    id=data["from_warehouse"],
+                    company=company,
+                )
+
+                destination_warehouse = Warehouse.objects.get(
+                    id=data["to_warehouse"],
+                    company=company,
+                )
+
+                if source_warehouse.id == destination_warehouse.id:
+                    raise ValidationError({
+                        "to_warehouse": (
+                            "Source and destination warehouses "
+                            "must be different."
+                        )
+                    })
+
+                # 2. Find source aggregate stock.
+                source_stock_qs = (
+                    RawMaterialWarehouseStock.objects
+                    .select_for_update()
+                    .filter(
+                        raw_material=material,
+                        warehouse=source_warehouse,
+                    )
+                )
+
+                if "from_department" in data:
+                    source_stock_qs = source_stock_qs.filter(
+                        department_id=data["from_department"]
+                    )
+
+                source_stock = source_stock_qs.first()
+
+                if source_stock is None:
+                    raise ValidationError({
+                        "from_warehouse": (
+                            "No source stock record was found for "
+                            "this material and warehouse."
+                        )
+                    })
+
+                # 3. Select available units.
+                # Quantity mode: FIFO.
+                # Unit-ID mode: exact selected units.
+                units_qs = (
+                    RawMaterialUnit.objects
+                    .select_for_update(of=("self",))
+                    .filter(
+                        raw_material=material,
+                        warehouse_stock=source_stock,
+                        status=RawMaterialUnit.Status.AVAILABLE,
+                    )
+                )
+
+                if "quantity" in data:
+                    requested_count = data["quantity"]
+
+                    selected_units = list(
+                        units_qs.order_by("id")[:requested_count]
+                    )
+
+                else:
+                    unit_ids = data["unit_ids"]
+                    requested_count = len(unit_ids)
+
+                    selected_units = list(
+                        units_qs.filter(
+                            id__in=unit_ids
+                        ).order_by("id")
+                    )
+
+                    if len(selected_units) != requested_count:
+                        raise ValidationError({
+                            "unit_ids": (
+                                "One or more selected units are unavailable, "
+                                "already moved, or not in the source stock."
+                            )
+                        })
+
+                if len(selected_units) != requested_count:
+                    raise ValidationError({
+                        "quantity": (
+                            f"Requested {requested_count} whole units, "
+                            f"but only {len(selected_units)} eligible "
+                            "units are available."
+                        )
+                    })
+
+                transferred_count = len(selected_units)
+
+                # 4. Find or create destination aggregate stock.
+                destination_stock_qs = (
+                    RawMaterialWarehouseStock.objects
+                    .filter(
+                        raw_material=material,
+                        warehouse=destination_warehouse,
+                    )
+                )
+
+                if "to_department" in data:
+                    destination_stock_qs = (
+                        destination_stock_qs.filter(
+                            department_id=data["to_department"]
+                        )
+                    )
+
+                destination_stock = (
+                    destination_stock_qs
+                    .select_for_update()
+                    .first()
+                )
+
+                if destination_stock is None:
+
+                    source_department = source_stock.department
+
+                    if "to_department" in data:
+                        destination_department = (
+                            WarehouseDepartment.objects.get(
+                                id=data["to_department"],
+                                warehouse=destination_warehouse,
+                            )
+                        )
+                    else:
+                        if source_department is None:
+                            raise ValidationError({
+                                "from_warehouse": (
+                                    "Source stock has no assigned department."
+                                )
+                            })
+
+                        destination_department, _ = (
+                            WarehouseDepartment.objects.get_or_create(
+                                warehouse=destination_warehouse,
+                                name=source_department.name,
+                            )
+                        )
+
+                    destination_stock = (
+                        RawMaterialWarehouseStock.objects.create(
+                            raw_material=material,
+                            warehouse=destination_warehouse,
+                            department=destination_department,
+                            quantity=0,
+                            reserved_quantity=0,
+                            reorder_level=source_stock.reorder_level,
+                            maximum_stock_level=(
+                                source_stock.maximum_stock_level
+                            ),
+                            unit_cost=source_stock.unit_cost,
+                            total_cost=Decimal("0.00"),
+                        )
+                    )
+
+                # 5. Calculate transfer cost using the selected units.
+                # Do not use source_stock.unit_cost for this calculation.
+                transfer_cost = sum(
+                    (
+                        Decimal(str(unit.quantity))
+                        * Decimal(str(unit.unit_cost))
+                        for unit in selected_units
+                    ),
+                    Decimal("0.00"),
+                ).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                source_new_total_cost = (
+                    Decimal(str(source_stock.total_cost))
+                    - transfer_cost
+                ).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                destination_new_total_cost = (
+                    Decimal(str(destination_stock.total_cost))
+                    + transfer_cost
+                ).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                # Validate source quantity and valuation.
+                if source_stock.quantity < transferred_count:
+                    raise ValidationError({
+                        "quantity": (
+                            "Insufficient aggregate stock at the source."
+                        )
+                    })
+
+                if source_new_total_cost < 0:
+                    raise ValidationError({
+                        "unit_ids": (
+                            "The selected units' cost exceeds the recorded "
+                            "source warehouse stock value."
+                        )
+                    })
+
+                # 6. Update source quantity and total cost.
+                updated_source = (
+                    RawMaterialWarehouseStock.objects
+                    .filter(
+                        pk=source_stock.pk,
+                        quantity__gte=transferred_count,
+                    )
+                    .update(
+                        quantity=F("quantity") - transferred_count,
+                        total_cost=source_new_total_cost,
+                    )
+                )
+
+                if updated_source != 1:
+                    raise ValidationError({
+                        "quantity": (
+                            "Insufficient aggregate stock at the source."
+                        )
+                    })
+
+                # 7. Update destination quantity and total cost.
+                RawMaterialWarehouseStock.objects.filter(
+                    pk=destination_stock.pk
+                ).update(
+                    quantity=F("quantity") + transferred_count,
+                    total_cost=destination_new_total_cost,
+                )
+
+                source_stock.refresh_from_db()
+                destination_stock.refresh_from_db()
+
+                # 8. Generate the existing transfer transaction number.
+                transaction_number = generate_transaction_number(
+                    RawMaterialStockMovement.MovementType.TRANSFER,
+                    transaction_date,
+                )
+
+                # Store the average cost per transferred unit in the movement.
+                movement_unit_cost = (
+                    transfer_cost / Decimal(transferred_count)
+                ).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                # 9. Create transfer movement.
+                movement = RawMaterialStockMovement(
+                    transaction_number=transaction_number,
+                    company=company,
+                    raw_material=material,
+                    movement_type=(
+                        RawMaterialStockMovement.MovementType.TRANSFER
+                    ),
+                    status=(
+                        RawMaterialStockMovement.Status.COMPLETED
+                    ),
+                    from_warehouse=source_warehouse,
+                    to_warehouse=destination_warehouse,
+                    supplier=None,
+                    transaction_date=transaction_date,
+                    quantity=transferred_count,
+                    unit_cost=movement_unit_cost,
+                    remarks=data.get("remarks") or "",
+                )
+
+                try:
+                    movement.full_clean()
+                except DjangoValidationError as exc:
+                    raise ValidationError(
+                        getattr(
+                            exc,
+                            "message_dict",
+                            {"detail": exc.messages},
+                        )
+                    )
+
+                movement.save()
+
+                # 10. Move units and clear rack/shelf assignments.
+                # Preserve each unit's original unit_cost.
+                for unit in selected_units:
+                    unit.warehouse_stock = destination_stock
+                    unit.rack = None
+                    unit.shelf = None
+
+                    unit.save(
+                        update_fields=[
+                            "warehouse_stock",
+                            "rack",
+                            "shelf",
+                            "updated_at",
+                        ]
+                    )
+
+                # 11. Link transferred units to the movement.
+                movement.units.set(selected_units)
+
+                # 12. Preserve the existing response structure.
+                return Response(
+                    {
+                        "success": True,
+                        "message": "Stock transferred successfully.",
+                        "data": {
+                            "movement_id": movement.id,
+                            "transaction_number": (
+                                movement.transaction_number
+                            ),
+                            "movement_type": movement.movement_type,
+                            "raw_material": material.id,
+                            "from_warehouse": source_warehouse.id,
+                            "from_department": source_stock.department_id,
+                            "to_warehouse": destination_warehouse.id,
+                            "to_department": destination_stock.department_id,
+                            "quantity_transferred": transferred_count,
+                            "selection_mode": (
+                                "FIFO"
+                                if "quantity" in data
+                                else "INDIVIDUAL_UNITS"
+                            ),
+                            "transferred_units": [
+                                {
+                                    "id": unit.id,
+                                    "unit_code": unit.unit_code,
+                                }
+                                for unit in selected_units
+                            ],
+                            "transaction_date": (
+                                movement.transaction_date
+                            ),
+                            "remarks": movement.remarks,
+                        },
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+        except (
+            RawMaterial.DoesNotExist,
+            Warehouse.DoesNotExist,
+            WarehouseDepartment.DoesNotExist,
+            RawMaterialWarehouseStock.DoesNotExist,
+        ):
+            raise NotFound(
+                "Material, warehouse, department, or stock record "
+                "was not found."
+            )
+
+
+
+
+
+
+class WarehouseRawMaterialStockListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        company = request.user
+
+        # 1. Get raw material ID from query parameters.
+        raw_material_id = request.query_params.get("raw_material_id")
+
+        if not raw_material_id:
+            raise ValidationError({
+                "raw_material_id": "This query parameter is required."
+            })
+
+        try:
+            raw_material_id = int(raw_material_id)
+
+            if raw_material_id <= 0:
+                raise ValueError
+
+        except (TypeError, ValueError):
+            raise ValidationError({
+                "raw_material_id": "Provide a valid positive material ID."
+            })
+
+        # 2. Validate the raw material belongs to this company.
+        try:
+            material = RawMaterial.objects.get(
+                id=raw_material_id,
+                company=company,
+            )
+        except RawMaterial.DoesNotExist:
+            raise NotFound("Raw material not found.")
+
+        # 3. Get ALL warehouses belonging to this company.
+        # Do not filter by stock quantity or stock-record existence.
+        warehouses = (
+            Warehouse.objects
+            .filter(company=company)
+            .order_by("id")
+        )
+
+        # 4. Get stock records for this material across all warehouses.
+        stock_records = (
+            RawMaterialWarehouseStock.objects
+            .filter(
+                raw_material=material,
+                warehouse__company=company,
+            )
+            .select_related(
+                "warehouse",
+                "department",
+            )
+            .order_by("id")
+        )
+
+        # Assumes at most one stock record per material and warehouse.
+        # If multiple department-specific records are permitted,
+        # aggregate them instead of selecting only one.
+        stock_by_warehouse = {}
+
+        for stock in stock_records:
+            stock_by_warehouse.setdefault(
+                stock.warehouse_id,
+                stock,
+            )
+
+        # 5. Build the response for every warehouse.
+        data = []
+
+        for warehouse in warehouses:
+            stock = stock_by_warehouse.get(warehouse.id)
+
+            if stock is not None:
+                total_quantity = stock.quantity
+                reserved_quantity = stock.reserved_quantity
+
+                # Do not report negative available stock.
+                available_quantity = max(
+                    total_quantity - reserved_quantity,
+                    0,
+                )
+
+                stock_id = stock.id
+                department_id = stock.department_id
+                department_name = (
+                    stock.department.name
+                    if stock.department_id
+                    else None
+                )
+            else:
+                # No stock record for this material in this warehouse.
+                stock_id = None
+                department_id = None
+                department_name = None
+                total_quantity = 0
+                reserved_quantity = 0
+                available_quantity = 0
+
+            data.append({
+                "warehouse_id": warehouse.id,
+                "warehouse_name": warehouse.name,
+                "has_stock_record": stock is not None,
+                "stock_id": stock_id,
+                "department_id": department_id,
+                "department_name": department_name,
+                "total_quantity": total_quantity,
+                "reserved_quantity": reserved_quantity,
+                "available_quantity": available_quantity,
+            })
+
+        # 6. Return the response.
+        return Response(
+            {
+                "success": True,
+                "message": (
+                    "Raw material warehouse quantities retrieved successfully."
+                ),
+                "raw_material": {
+                    "id": material.id,
+                    "name": material.name,
+                    "code": material.code,
+                },
+                "count": len(data),
+                "data": data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+
+
+
+class RawMaterialStockOutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = RawMaterialStockOutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        company = request.user
+        transaction_date = data.get(
+            "transaction_date",
+            timezone.localdate(),
+        )
+        unit_ids = data["unit_ids"]
+
+        try:
+            with transaction.atomic():
+                # 1. Validate raw material ownership.
+                material = RawMaterial.objects.get(
+                    id=data["raw_material"],
+                    company=company,
+                )
+
+                # 2. Lock selected unit rows only.
+                units = list(
+                    RawMaterialUnit.objects
+                    .select_for_update(of=("self",))
+                    .filter(
+                        id__in=unit_ids,
+                        raw_material=material,
+                    )
+                    .select_related(
+                        "warehouse_stock__warehouse",
+                        "warehouse_stock__department",
+                    )
+                    .order_by("id")
+                )
+
+                if len(units) != len(unit_ids):
+                    raise ValidationError({
+                        "unit_ids": (
+                            "One or more units do not belong to this "
+                            "raw material or could not be found."
+                        )
+                    })
+
+                # 3. Only AVAILABLE units can be issued.
+                unavailable_units = [
+                    unit.unit_code
+                    for unit in units
+                    if unit.status != RawMaterialUnit.Status.AVAILABLE
+                ]
+
+                if unavailable_units:
+                    raise ValidationError({
+                        "unit_ids": (
+                            "Only AVAILABLE units can be issued. "
+                            f"Unavailable units: {unavailable_units}"
+                        )
+                    })
+
+                if any(unit.warehouse_stock_id is None for unit in units):
+                    raise ValidationError({
+                        "unit_ids": (
+                            "Every selected unit must be assigned "
+                            "to a warehouse stock record."
+                        )
+                    })
+
+                # 4. A single movement uses one source warehouse.
+                warehouse_ids = {
+                    unit.warehouse_stock.warehouse_id
+                    for unit in units
+                }
+
+                if len(warehouse_ids) != 1:
+                    raise ValidationError({
+                        "unit_ids": (
+                            "Please select units from one warehouse "
+                            "per Stock Out transaction."
+                        )
+                    })
+
+                source_warehouse = units[0].warehouse_stock.warehouse
+
+                if source_warehouse.company_id != company.id:
+                    raise ValidationError({
+                        "unit_ids": (
+                            "The selected units do not belong "
+                            "to this company's warehouse."
+                        )
+                    })
+
+                # 5. Group units by their aggregate stock record.
+                units_by_stock = {}
+
+                for unit in units:
+                    units_by_stock.setdefault(
+                        unit.warehouse_stock_id, []
+                    ).append(unit)
+
+                # Preserve the existing stock-row locking approach.
+                stock_records = {
+                    stock.id: stock
+                    for stock in (
+                        RawMaterialWarehouseStock.objects
+                        .select_for_update()
+                        .filter(id__in=units_by_stock.keys())
+                        .order_by("id")
+                    )
+                }
+
+                if len(stock_records) != len(units_by_stock):
+                    raise ValidationError(
+                        "One or more warehouse stock records no longer exist."
+                    )
+
+                # 6. Calculate the cost of the units being issued.
+                # Update only the current transaction's cost.
+                from decimal import Decimal, ROUND_HALF_UP
+
+                issued_cost_by_stock = {}
+
+                for stock_id, stock_units in units_by_stock.items():
+                    issued_cost = sum(
+                        (
+                            Decimal(str(unit.quantity))
+                            * Decimal(str(unit.unit_cost))
+                            for unit in stock_units
+                        ),
+                        Decimal("0.00"),
+                    ).quantize(
+                        Decimal("0.01"),
+                        rounding=ROUND_HALF_UP,
+                    )
+
+                    issued_cost_by_stock[stock_id] = issued_cost
+
+                    stock = stock_records[stock_id]
+                    count_to_issue = len(stock_units)
+
+                    new_total_cost = (
+                        Decimal(str(stock.total_cost)) - issued_cost
+                    ).quantize(
+                        Decimal("0.01"),
+                        rounding=ROUND_HALF_UP,
+                    )
+
+                    if stock.quantity < count_to_issue:
+                        raise ValidationError({
+                            "unit_ids": (
+                                "Insufficient aggregate stock for "
+                                "the selected units."
+                            )
+                        })
+
+                    if new_total_cost < 0:
+                        raise ValidationError({
+                            "unit_ids": (
+                                "The cost of the selected units exceeds "
+                                "the recorded warehouse stock value."
+                            )
+                        })
+
+                    updated = (
+                        RawMaterialWarehouseStock.objects
+                        .filter(
+                            pk=stock_id,
+                            quantity__gte=count_to_issue,
+                        )
+                        .update(
+                            quantity=F("quantity") - count_to_issue,
+                            total_cost=new_total_cost,
+                        )
+                    )
+
+                    if updated != 1:
+                        raise ValidationError({
+                            "unit_ids": (
+                                "Insufficient aggregate stock for "
+                                "the selected units."
+                            )
+                        })
+
+                # Calculate the transaction cost from the selected units.
+                total_issued_cost = sum(
+                    issued_cost_by_stock.values(),
+                    Decimal("0.00"),
+                ).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+                # 7. Generate the existing ISS transaction number.
+                transaction_number = generate_transaction_number(
+                    RawMaterialStockMovement.MovementType.STOCK_OUT,
+                    transaction_date,
+                )
+
+                # 8. Create the Stock Out movement.
+                movement = RawMaterialStockMovement(
+                    transaction_number=transaction_number,
+                    company=company,
+                    raw_material=material,
+                    movement_type=(
+                        RawMaterialStockMovement.MovementType.STOCK_OUT
+                    ),
+                    status=(
+                        RawMaterialStockMovement.Status.COMPLETED
+                    ),
+                    from_warehouse=source_warehouse,
+                    to_warehouse=None,
+                    supplier=None,
+                    transaction_date=transaction_date,
+                    quantity=len(units),
+                    unit_cost=(
+                        total_issued_cost / Decimal(len(units))
+                    ).quantize(
+                        Decimal("0.01"),
+                        rounding=ROUND_HALF_UP,
+                    ),
+                    remarks=data.get("remarks") or "",
+                )
+
+                try:
+                    movement.full_clean()
+                except DjangoValidationError as exc:
+                    raise ValidationError(
+                        getattr(
+                            exc,
+                            "message_dict",
+                            {"detail": exc.messages},
+                        )
+                    )
+
+                movement.save()
+
+                # 9. Mark units ISSUED. Preserve their locations and costs.
+                for unit in units:
+                    unit.status = RawMaterialUnit.Status.ISSUED
+                    unit.save(update_fields=["status", "updated_at"])
+
+                # 10. Link the issued units to the movement.
+                movement.units.set(units)
+
+                # 11. Preserve the existing response structure.
+                return Response(
+                    {
+                        "success": True,
+                        "message": "Stock issued successfully.",
+                        "data": {
+                            "movement_id": movement.id,
+                            "transaction_number": (
+                                movement.transaction_number
+                            ),
+                            "movement_type": movement.movement_type,
+                            "status": movement.status,
+                            "raw_material_id": material.id,
+                            "raw_material_name": material.name,
+                            "source_warehouse_id": source_warehouse.id,
+                            "source_warehouse_name": source_warehouse.name,
+                            "quantity_issued": len(units),
+                            "issued_units": [
+                                {
+                                    "id": unit.id,
+                                    "unit_code": unit.unit_code,
+                                    "status": unit.status,
+                                    "warehouse_stock_id": (
+                                        unit.warehouse_stock_id
+                                    ),
+                                }
+                                for unit in units
+                            ],
+                            "transaction_date": movement.transaction_date,
+                            "remarks": movement.remarks,
+                        },
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+        except (
+            RawMaterial.DoesNotExist,
+            RawMaterialWarehouseStock.DoesNotExist,
+        ):
+            raise NotFound(
+                "Raw material or warehouse stock record was not found."
+            )

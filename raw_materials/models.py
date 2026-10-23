@@ -1668,12 +1668,12 @@ class RawMaterialStockMovement(models.Model):
                     )
                 })
 
-            if not self.supplier_id:
-                raise ValidationError({
-                    "supplier": (
-                        "Supplier is required for inward stock."
-                    )
-                })
+            # if not self.supplier_id:
+            #     raise ValidationError({
+            #         "supplier": (
+            #             "Supplier is required for inward stock."
+            #         )
+            #     })
 
         elif self.movement_type == self.MovementType.TRANSFER:
             if not self.from_warehouse_id:

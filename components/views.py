@@ -1885,6 +1885,7 @@ class ComponentWarehouseStockDeleteAPIView(BaseAPIView):
 # ONE WAREHOUSE
 # ===============================================================
 
+
 class ComponentStockInAPIView(BaseAPIView):
 
     def get(self, request):
@@ -1903,7 +1904,7 @@ class ComponentStockInAPIView(BaseAPIView):
                 "to_warehouse",
                 "supplier",
             )
-            .prefetch_related("serials")   # ← important
+            .prefetch_related("serials")  # ← important
             .order_by("-transaction_date", "-id")
         )
 
@@ -1950,10 +1951,16 @@ class ComponentStockInAPIView(BaseAPIView):
                     "component": movement.component.id,
                     "component_name": movement.component.component_name,
                     "component_code": movement.component.component_code,
-                    "warehouse": movement.to_warehouse.id if movement.to_warehouse else None,
-                    "warehouse_name": movement.to_warehouse.name if movement.to_warehouse else None,
+                    "warehouse": (
+                        movement.to_warehouse.id if movement.to_warehouse else None
+                    ),
+                    "warehouse_name": (
+                        movement.to_warehouse.name if movement.to_warehouse else None
+                    ),
                     "supplier": movement.supplier.id if movement.supplier else None,
-                    "supplier_name": movement.supplier.name if movement.supplier else None,
+                    "supplier_name": (
+                        movement.supplier.name if movement.supplier else None
+                    ),
                     "invoice_number": movement.invoice_number,
                     "quantity_received": movement.quantity,
                     "unit_of_measure": stock.unit_of_measure if stock else None,
@@ -1962,7 +1969,7 @@ class ComponentStockInAPIView(BaseAPIView):
                     "batch_number": movement.batch_number,
                     "transaction_date": movement.transaction_date,
                     "remarks": movement.remarks,
-                    "serials": serials,                  
+                    "serials": serials,
                     "serial_count": len(serials),
                 }
             )
@@ -1982,6 +1989,7 @@ class ComponentStockInAPIView(BaseAPIView):
 # COMPONENT STOCK OUT
 # ONE WAREHOUSE
 # ===============================================================
+
 
 class ComponentStockOutAPIView(BaseAPIView):
 
@@ -2032,32 +2040,43 @@ class ComponentStockOutAPIView(BaseAPIView):
                 for s in movement.serials.filter(is_active=True)
             ]
 
-            data.append({
-                "movement_id": movement.id,
-                "transaction_no": movement.transaction_no,
-                "component": movement.component.id,
-                "component_name": movement.component.component_name,
-                "component_code": movement.component.component_code,
-                "warehouse": movement.from_warehouse.id if movement.from_warehouse else None,
-                "warehouse_name": movement.from_warehouse.name if movement.from_warehouse else None,
-                "quantity_issued": movement.quantity,
-                "unit_of_measure": stock.unit_of_measure if stock else None,
-                "current_quantity": stock.quantity if stock else 0,
-                "available_quantity": stock.available_quantity if stock else 0,
-                "batch_number": movement.batch_number,
-                "transaction_date": movement.transaction_date,
-                "remarks": movement.remarks,
-                "serials": serials,
-                "serial_count": len(serials),
-            })
+            data.append(
+                {
+                    "movement_id": movement.id,
+                    "transaction_no": movement.transaction_no,
+                    "component": movement.component.id,
+                    "component_name": movement.component.component_name,
+                    "component_code": movement.component.component_code,
+                    "warehouse": (
+                        movement.from_warehouse.id if movement.from_warehouse else None
+                    ),
+                    "warehouse_name": (
+                        movement.from_warehouse.name
+                        if movement.from_warehouse
+                        else None
+                    ),
+                    "quantity_issued": movement.quantity,
+                    "unit_of_measure": stock.unit_of_measure if stock else None,
+                    "current_quantity": stock.quantity if stock else 0,
+                    "available_quantity": stock.available_quantity if stock else 0,
+                    "batch_number": movement.batch_number,
+                    "transaction_date": movement.transaction_date,
+                    "remarks": movement.remarks,
+                    "serials": serials,
+                    "serial_count": len(serials),
+                }
+            )
 
-        return Response({
-            "success": True,
-            "message": "Component stock-out records fetched successfully.",
-            "count": len(data),
-            "data": data,
-        }, status=status.HTTP_200_OK)
-    
+        return Response(
+            {
+                "success": True,
+                "message": "Component stock-out records fetched successfully.",
+                "count": len(data),
+                "data": data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 # ===============================================================
 # COMPONENT STOCK MOVEMENT LIST
@@ -2075,7 +2094,7 @@ class ComponentStockMovementListAPIView(BaseAPIView):
                 "to_warehouse",
                 "supplier",
             )
-            .prefetch_related("serials") 
+            .prefetch_related("serials")
             .order_by("-transaction_date", "-id")
         )
 
@@ -2183,6 +2202,7 @@ class ComponentStockMovementListAPIView(BaseAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 # ===============================================================
 # COMPONENT STOCK MOVEMENT RETRIEVE
@@ -3037,7 +3057,9 @@ class ComponentReceiptAPIView(BaseAPIView):
         if not serial_numbers:
             single = data.get("serial_number")
             if single:
-                serial_numbers = [s.strip() for s in str(single).split(",") if s.strip()]
+                serial_numbers = [
+                    s.strip() for s in str(single).split(",") if s.strip()
+                ]
 
         if serial_numbers and len(serial_numbers) != quantity:
             return Response(
@@ -3054,9 +3076,8 @@ class ComponentReceiptAPIView(BaseAPIView):
         supplier = None
         if supplier_id:
             from suppliers.models import Supplier
-            supplier = get_object_or_404(
-                Supplier, pk=supplier_id, company=request.user
-            )
+
+            supplier = get_object_or_404(Supplier, pk=supplier_id, company=request.user)
 
         movement = ComponentStockMovement(
             company=request.user,
@@ -3125,7 +3146,9 @@ class ComponentReceiptAPIView(BaseAPIView):
                 update_fields.append("unit_of_measure")
             stock.save(update_fields=update_fields)
 
-        documents = request.FILES.getlist("documents") or request.FILES.getlist("document")
+        documents = request.FILES.getlist("documents") or request.FILES.getlist(
+            "document"
+        )
         for doc in documents:
             ComponentDocument.objects.create(
                 component=component,
@@ -3145,12 +3168,11 @@ class ComponentReceiptAPIView(BaseAPIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 # ===================================================
 #               COMPONENT RETURN
 # ===================================================
 class ComponentReturnAPIView(BaseAPIView):
-
-    parser_classes = [MultiPartParser, FormParser]
 
     @transaction.atomic
     def post(self, request):
@@ -3204,16 +3226,54 @@ class ComponentReturnAPIView(BaseAPIView):
             Warehouse, pk=to_warehouse_id, company=request.user
         )
 
+        department = get_object_or_404(WarehouseDepartment, pk=department_id)
+        if department.warehouse_id != to_warehouse.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Department must belong to the destination warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        rack = get_object_or_404(Rack, pk=rack_id)
+        if rack.warehouse_id != to_warehouse.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Rack must belong to the destination warehouse.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        shelf = get_object_or_404(Shelf, pk=shelf_id)
+        if shelf.rack_id != rack.id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Shelf must belong to the selected rack.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         from_warehouse_id = data.get("from_warehouse")
         batch_number = data.get("batch_number") or None
         remarks = data.get("remarks") or "Return / RMA"
         unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
 
-        serial_numbers = data.getlist("serial_numbers") if hasattr(data, "getlist") else []
+        serial_numbers = (
+            data.getlist("serial_numbers") if hasattr(data, "getlist") else []
+        )
+        if len(serial_numbers) == 1 and "," in str(serial_numbers[0]):
+            serial_numbers = [
+                s.strip() for s in str(serial_numbers[0]).split(",") if s.strip()
+            ]
         if not serial_numbers:
             single = data.get("serial_number")
             if single:
-                serial_numbers = [s.strip() for s in str(single).split(",") if s.strip()]
+                serial_numbers = [
+                    s.strip() for s in str(single).split(",") if s.strip()
+                ]
             else:
                 serial_numbers = []
 
@@ -3225,8 +3285,7 @@ class ComponentReturnAPIView(BaseAPIView):
 
         if serial_numbers:
             serials = list(
-                ComponentSerial.objects.select_for_update()
-                .filter(
+                ComponentSerial.objects.select_for_update().filter(
                     company=request.user,
                     component=component,
                     serial_number__in=serial_numbers,
@@ -3293,7 +3352,6 @@ class ComponentReturnAPIView(BaseAPIView):
             transaction_date=transaction_date or timezone.now(),
             remarks=remarks,
         )
-
         movement._skip_create_serials = True
         movement.save()
 
@@ -3302,9 +3360,9 @@ class ComponentReturnAPIView(BaseAPIView):
         ).first()
 
         if stock:
-            stock.department_id = department_id
-            stock.rack_id = rack_id
-            stock.shelf_id = shelf_id
+            stock.department_id = department.id
+            stock.rack_id = rack.id
+            stock.shelf_id = shelf.id
             update_fields = ["department", "rack", "shelf", "updated_at"]
             if unit and unit != stock.unit_of_measure:
                 stock.unit_of_measure = unit
@@ -3314,9 +3372,9 @@ class ComponentReturnAPIView(BaseAPIView):
         for serial in serials:
             serial.status = ComponentSerial.Status.AVAILABLE
             serial.warehouse = to_warehouse
-            serial.department_id = department_id
-            serial.rack_id = rack_id
-            serial.shelf_id = shelf_id
+            serial.department_id = department.id
+            serial.rack_id = rack.id
+            serial.shelf_id = shelf.id
             serial.stock_movement = movement
             serial.batch_number = movement.batch_number or serial.batch_number
 
@@ -3362,6 +3420,7 @@ class ComponentReturnAPIView(BaseAPIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 # ======================================================
 #           COMPONENT STOCK ADJUSTMENT
 # ======================================================
@@ -3401,9 +3460,7 @@ class ComponentStockAdjustmentAPIView(BaseAPIView):
         component = get_object_or_404(
             Component, pk=component_id, company=request.user, is_active=True
         )
-        warehouse = get_object_or_404(
-            Warehouse, pk=warehouse_id, company=request.user
-        )
+        warehouse = get_object_or_404(Warehouse, pk=warehouse_id, company=request.user)
 
         remarks = data.get("remarks") or "Stock Adjustment / Physical Count"
         batch_number = data.get("batch_number") or None
@@ -3486,6 +3543,7 @@ class ComponentStockAdjustmentAPIView(BaseAPIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 # ================================================================
 #               COMPONENTS INTERNAL TRANSFER
 # ================================================================
@@ -3501,7 +3559,9 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         quantity = data.get("quantity")
         transaction_date = data.get("transaction_date")
 
-        to_department_id = data.get("destination_department") or data.get("to_department")
+        to_department_id = data.get("destination_department") or data.get(
+            "to_department"
+        )
         to_rack_id = data.get("destination_rack") or data.get("to_rack")
         to_shelf_id = data.get("destination_shelf") or data.get("to_shelf")
 
@@ -3520,7 +3580,6 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             missing.append("destination_rack")
         if not to_shelf_id:
             missing.append("destination_shelf")
-
 
         if missing:
             return Response(
@@ -3560,11 +3619,15 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             Warehouse, pk=to_warehouse_id, company=request.user
         )
 
-        transfer_reference = data.get("transfer_reference") or data.get("reference") or ""
+        transfer_reference = (
+            data.get("transfer_reference") or data.get("reference") or ""
+        )
         remarks = data.get("remarks") or ""
         unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
 
-        from_department_id = data.get("source_department") or data.get("from_department")
+        from_department_id = data.get("source_department") or data.get(
+            "from_department"
+        )
         from_rack_id = data.get("source_rack") or data.get("from_rack")
         from_shelf_id = data.get("source_shelf") or data.get("from_shelf")
 
@@ -3574,7 +3637,9 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         if not serial_numbers:
             single = data.get("serial_number")
             if single:
-                serial_numbers = [s.strip() for s in str(single).split(",") if s.strip()]
+                serial_numbers = [
+                    s.strip() for s in str(single).split(",") if s.strip()
+                ]
 
         if serial_numbers and len(serial_numbers) != quantity:
             return Response(
@@ -3596,7 +3661,8 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             to_warehouse=to_warehouse,
             quantity=quantity,
             transaction_date=transaction_date or timezone.now(),
-            remarks=remarks or (
+            remarks=remarks
+            or (
                 f"Internal transfer from {from_warehouse.name} to {to_warehouse.name}"
                 + (f" | Ref: {transfer_reference}" if transfer_reference else "")
             ),
@@ -3644,6 +3710,7 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 # ===================================================
 #  COMPONENT SERIAL LIST
 # ===================================================
@@ -3666,6 +3733,10 @@ class ComponentSerialListAPIView(BaseAPIView):
             .order_by("-created_at")
         )
 
+        status_param = request.query_params.get("status")
+        if status_param:
+            serials = serials.filter(status=status_param.upper())
+
         component_id = request.query_params.get("component")
         if component_id:
             serials = serials.filter(component_id=component_id)
@@ -3673,11 +3744,6 @@ class ComponentSerialListAPIView(BaseAPIView):
         warehouse_id = request.query_params.get("warehouse")
         if warehouse_id:
             serials = serials.filter(warehouse_id=warehouse_id)
-
-        status_param = request.query_params.get("status")
-        if status_param:
-            # e.g. AVAILABLE / ISSUED
-            serials = serials.filter(status=status_param.upper())
 
         batch_number = request.query_params.get("batch_number")
         if batch_number:
@@ -3724,6 +3790,167 @@ class ComponentSerialListAPIView(BaseAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+# =======================================================
+#   GOODS ISSUES API
+# =======================================================
+class ComponentGoodsIssueAPIView(BaseAPIView):
+
+    @transaction.atomic
+    def post(self, request):
+        data = request.data
+
+        component_id = data.get("component")
+        from_warehouse_id = data.get("from_warehouse") or data.get("warehouse")
+        quantity = data.get("quantity")
+        transaction_date = data.get("transaction_date")
+        remarks = data.get("remarks") or "Issued to production"
+
+        if not all([component_id, from_warehouse_id, quantity]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "component, from_warehouse and quantity are required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            quantity = int(quantity)
+            if quantity <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"success": False, "message": "Quantity must be a positive integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        component = get_object_or_404(
+            Component, pk=component_id, company=request.user, is_active=True
+        )
+        from_warehouse = get_object_or_404(
+            Warehouse, pk=from_warehouse_id, company=request.user
+        )
+
+        serial_numbers = []
+        if hasattr(data, "getlist"):
+            serial_numbers = [s for s in data.getlist("serial_numbers") if s]
+        if len(serial_numbers) == 1 and "," in str(serial_numbers[0]):
+            serial_numbers = [
+                s.strip() for s in str(serial_numbers[0]).split(",") if s.strip()
+            ]
+        if not serial_numbers:
+            single = data.get("serial_number")
+            if single:
+                serial_numbers = [
+                    s.strip() for s in str(single).split(",") if s.strip()
+                ]
+
+        if serial_numbers and len(serial_numbers) != quantity:
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        f"Number of serials ({len(serial_numbers)}) "
+                        f"must match quantity ({quantity})."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if serial_numbers:
+            serials = list(
+                ComponentSerial.objects.select_for_update().filter(
+                    company=request.user,
+                    component=component,
+                    warehouse=from_warehouse,
+                    serial_number__in=serial_numbers,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                )
+            )
+            if len(serials) != len(set(serial_numbers)):
+                found = {s.serial_number for s in serials}
+                missing = set(serial_numbers) - found
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Some serials are not AVAILABLE for issue.",
+                        "missing_or_invalid_serials": list(missing),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            serials = list(
+                ComponentSerial.objects.select_for_update()
+                .filter(
+                    company=request.user,
+                    component=component,
+                    warehouse=from_warehouse,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                )
+                .order_by("id")[:quantity]
+            )
+            if len(serials) < quantity:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            f"Not enough AVAILABLE serials. "
+                            f"Found: {len(serials)}, requested: {quantity}."
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        movement = ComponentStockMovement(
+            company=request.user,
+            component=component,
+            movement_type=ComponentStockMovement.MovementType.STOCK_OUT,
+            from_warehouse=from_warehouse,
+            to_warehouse=None,
+            quantity=quantity,
+            transaction_date=transaction_date or timezone.now(),
+            remarks=remarks,
+        )
+        movement.save()
+        movement.refresh_from_db()
+
+        for s in serials:
+            s.status = ComponentSerial.Status.ISSUED
+            s.stock_movement = movement
+
+        ComponentSerial.objects.bulk_update(
+            serials, ["status", "stock_movement", "updated_at"]
+        )
+
+        issued_serials = [
+            {
+                "id": s.id,
+                "serial_number": s.serial_number,
+                "status": s.status,
+                "batch_number": s.batch_number,
+            }
+            for s in serials
+        ]
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Issued {quantity} units from {from_warehouse.name}.",
+                "data": {
+                    **ComponentStockMovementSerializer(
+                        movement, context={"request": request}
+                    ).data,
+                    "issued_serials": issued_serials,
+                    "serial_count": len(issued_serials),
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
 
 # ===================================================
 #           RECENT WAREHOUSE TRANSACTIONS

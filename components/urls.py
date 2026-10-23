@@ -15,6 +15,7 @@ from .views import (
     ComponentDetailAPIView,
     ComponentExportView,
     ComponentImportView,
+    ComponentInternalTransferAPIView,
     ComponentListAPIView,
     ComponentReceiptAPIView,
     ComponentRetrieveAPIView,
@@ -119,6 +120,7 @@ urlpatterns = [
     #               WAREHOUSE TRANSACTIONS
     # ===============================================================
     path("goods-receipt/", ComponentReceiptAPIView.as_view()),
-    path("goods-return/", ComponentReturnAPIView.as_view()),
+    path("internal-transfer/", ComponentInternalTransferAPIView.as_view()),
+    path("return/", ComponentReturnAPIView.as_view()),
     path("stock-adjustment/", ComponentStockAdjustmentAPIView.as_view(),),
 ]

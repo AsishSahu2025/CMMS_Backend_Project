@@ -2601,6 +2601,7 @@ class RawMaterialUnitListView(APIView):
 
     def get(self, request):
         raw_material = request.query_params.get("raw_material")
+        warehouse = request.query_params.get("warehouse") 
 
         if not raw_material:
             return Response(
@@ -2640,19 +2641,18 @@ class RawMaterialUnitListView(APIView):
             .order_by("-created_at")
         )
 
-        paginator = self.pagination_class()
-        page = paginator.paginate_queryset(
-            queryset,
-            request,
-            view=self,
-        )
+        # Apply warehouse filter only when provided.
+        if warehouse:
+            queryset = queryset.filter(
+                warehouse_stock__warehouse_id=warehouse
+            )
 
         serializer = RawMaterialUnitSerializer(
-            page,
+            queryset,
             many=True,
         )
 
-        return paginator.get_paginated_response(
+        return Response(
             {
                 "success": True,
                 "message": "Raw material units retrieved successfully.",
@@ -3077,6 +3077,411 @@ class RawMaterialStockMovementDetailView(APIView):
 
 
 
+# class RawMaterialInternalTransferView(APIView):
+#     permission_classes = [IsAuthenticated]
+
+#     def post(self, request):
+#         serializer = RawMaterialInternalTransferSerializer(
+#             data=request.data
+#         )
+#         serializer.is_valid(raise_exception=True)
+#         data = serializer.validated_data
+
+#         company = request.user
+#         transaction_date = (
+#             data.get("transaction_date") or timezone.localdate()
+#         )
+
+#         try:
+#             with transaction.atomic():
+
+#                 # 1. Validate material and warehouses.
+#                 material = RawMaterial.objects.get(
+#                     id=data["raw_material"],
+#                     company=company,
+#                 )
+
+#                 source_warehouse = Warehouse.objects.get(
+#                     id=data["from_warehouse"],
+#                     company=company,
+#                 )
+
+#                 destination_warehouse = Warehouse.objects.get(
+#                     id=data["to_warehouse"],
+#                     company=company,
+#                 )
+
+#                 if source_warehouse.id == destination_warehouse.id:
+#                     raise ValidationError({
+#                         "to_warehouse": (
+#                             "Source and destination warehouses "
+#                             "must be different."
+#                         )
+#                     })
+
+#                 # 2. Find source aggregate stock.
+#                 source_stock_qs = (
+#                     RawMaterialWarehouseStock.objects
+#                     .select_for_update()
+#                     .filter(
+#                         raw_material=material,
+#                         warehouse=source_warehouse,
+#                     )
+#                 )
+
+#                 if "from_department" in data:
+#                     source_stock_qs = source_stock_qs.filter(
+#                         department_id=data["from_department"]
+#                     )
+
+#                 source_stock = source_stock_qs.first()
+
+#                 if source_stock is None:
+#                     raise ValidationError({
+#                         "from_warehouse": (
+#                             "No source stock record was found for "
+#                             "this material and warehouse."
+#                         )
+#                     })
+
+#                 # 3. Select available units.
+#                 # Quantity mode: FIFO.
+#                 # Unit-ID mode: exact selected units.
+#                 units_qs = (
+#                     RawMaterialUnit.objects
+#                     .select_for_update(of=("self",))
+#                     .filter(
+#                         raw_material=material,
+#                         warehouse_stock=source_stock,
+#                         status=RawMaterialUnit.Status.AVAILABLE,
+#                     )
+#                 )
+
+#                 if "quantity" in data:
+#                     requested_count = data["quantity"]
+
+#                     selected_units = list(
+#                         units_qs.order_by("id")[:requested_count]
+#                     )
+
+#                 else:
+#                     unit_ids = data["unit_ids"]
+#                     requested_count = len(unit_ids)
+
+#                     selected_units = list(
+#                         units_qs.filter(
+#                             id__in=unit_ids
+#                         ).order_by("id")
+#                     )
+
+#                     if len(selected_units) != requested_count:
+#                         raise ValidationError({
+#                             "unit_ids": (
+#                                 "One or more selected units are unavailable, "
+#                                 "already moved, or not in the source stock."
+#                             )
+#                         })
+
+#                 if len(selected_units) != requested_count:
+#                     raise ValidationError({
+#                         "quantity": (
+#                             f"Requested {requested_count} whole units, "
+#                             f"but only {len(selected_units)} eligible "
+#                             "units are available."
+#                         )
+#                     })
+
+#                 transferred_count = len(selected_units)
+
+#                 # 4. Find or create destination aggregate stock.
+#                 destination_stock_qs = (
+#                     RawMaterialWarehouseStock.objects
+#                     .filter(
+#                         raw_material=material,
+#                         warehouse=destination_warehouse,
+#                     )
+#                 )
+
+#                 if "to_department" in data:
+#                     destination_stock_qs = (
+#                         destination_stock_qs.filter(
+#                             department_id=data["to_department"]
+#                         )
+#                     )
+
+#                 destination_stock = (
+#                     destination_stock_qs
+#                     .select_for_update()
+#                     .first()
+#                 )
+
+#                 if destination_stock is None:
+
+#                     source_department = source_stock.department
+
+#                     if "to_department" in data:
+#                         destination_department = (
+#                             WarehouseDepartment.objects.get(
+#                                 id=data["to_department"],
+#                                 warehouse=destination_warehouse,
+#                             )
+#                         )
+#                     else:
+#                         if source_department is None:
+#                             raise ValidationError({
+#                                 "from_warehouse": (
+#                                     "Source stock has no assigned department."
+#                                 )
+#                             })
+
+#                         destination_department, _ = (
+#                             WarehouseDepartment.objects.get_or_create(
+#                                 warehouse=destination_warehouse,
+#                                 name=source_department.name,
+#                             )
+#                         )
+
+#                     destination_stock = (
+#                         RawMaterialWarehouseStock.objects.create(
+#                             raw_material=material,
+#                             warehouse=destination_warehouse,
+#                             department=destination_department,
+#                             quantity=0,
+#                             reserved_quantity=0,
+#                             reorder_level=source_stock.reorder_level,
+#                             maximum_stock_level=(
+#                                 source_stock.maximum_stock_level
+#                             ),
+#                             unit_cost=source_stock.unit_cost,
+#                             total_cost=Decimal("0.00"),
+#                         )
+#                     )
+
+#                 # 5. Calculate transfer cost using the selected units.
+#                 # Do not use source_stock.unit_cost for this calculation.
+#                 transfer_cost = sum(
+#                     (
+#                         Decimal(str(unit.quantity))
+#                         * Decimal(str(unit.unit_cost))
+#                         for unit in selected_units
+#                     ),
+#                     Decimal("0.00"),
+#                 ).quantize(
+#                     Decimal("0.01"),
+#                     rounding=ROUND_HALF_UP,
+#                 )
+
+#                 source_new_total_cost = (
+#                     Decimal(str(source_stock.total_cost))
+#                     - transfer_cost
+#                 ).quantize(
+#                     Decimal("0.01"),
+#                     rounding=ROUND_HALF_UP,
+#                 )
+
+#                 destination_new_total_cost = (
+#                     Decimal(str(destination_stock.total_cost))
+#                     + transfer_cost
+#                 ).quantize(
+#                     Decimal("0.01"),
+#                     rounding=ROUND_HALF_UP,
+#                 )
+
+#                 # Validate source quantity and valuation.
+#                 if source_stock.quantity < transferred_count:
+#                     raise ValidationError({
+#                         "quantity": (
+#                             "Insufficient aggregate stock at the source."
+#                         )
+#                     })
+
+#                 if source_new_total_cost < 0:
+#                     raise ValidationError({
+#                         "unit_ids": (
+#                             "The selected units' cost exceeds the recorded "
+#                             "source warehouse stock value."
+#                         )
+#                     })
+
+#                 # 6. Update source quantity and total cost.
+#                 updated_source = (
+#                     RawMaterialWarehouseStock.objects
+#                     .filter(
+#                         pk=source_stock.pk,
+#                         quantity__gte=transferred_count,
+#                     )
+#                     .update(
+#                         quantity=F("quantity") - transferred_count,
+#                         total_cost=source_new_total_cost,
+#                     )
+#                 )
+
+#                 if updated_source != 1:
+#                     raise ValidationError({
+#                         "quantity": (
+#                             "Insufficient aggregate stock at the source."
+#                         )
+#                     })
+
+#                 # 7. Update destination quantity and total cost.
+#                 RawMaterialWarehouseStock.objects.filter(
+#                     pk=destination_stock.pk
+#                 ).update(
+#                     quantity=F("quantity") + transferred_count,
+#                     total_cost=destination_new_total_cost,
+#                 )
+
+#                 source_stock.refresh_from_db()
+#                 destination_stock.refresh_from_db()
+
+#                 # 8. Generate the existing transfer transaction number.
+#                 transaction_number = generate_transaction_number(
+#                     RawMaterialStockMovement.MovementType.TRANSFER,
+#                     transaction_date,
+#                 )
+
+#                 # Store the average cost per transferred unit in the movement.
+#                 movement_unit_cost = (
+#                     transfer_cost / Decimal(transferred_count)
+#                 ).quantize(
+#                     Decimal("0.01"),
+#                     rounding=ROUND_HALF_UP,
+#                 )
+
+#                 # 9. Create transfer movement.
+#                 movement = RawMaterialStockMovement(
+#                     transaction_number=transaction_number,
+#                     company=company,
+#                     raw_material=material,
+#                     movement_type=(
+#                         RawMaterialStockMovement.MovementType.TRANSFER
+#                     ),
+#                     status=(
+#                         RawMaterialStockMovement.Status.COMPLETED
+#                     ),
+#                     from_warehouse=source_warehouse,
+#                     to_warehouse=destination_warehouse,
+#                     supplier=None,
+#                     transaction_date=transaction_date,
+#                     quantity=transferred_count,
+#                     unit_cost=movement_unit_cost,
+#                     remarks=data.get("remarks") or "",
+#                 )
+
+#                 try:
+#                     movement.full_clean()
+#                 except DjangoValidationError as exc:
+#                     raise ValidationError(
+#                         getattr(
+#                             exc,
+#                             "message_dict",
+#                             {"detail": exc.messages},
+#                         )
+#                     )
+
+#                 movement.save()
+
+#                 # 10. Move units and clear rack/shelf assignments.
+#                 # Preserve each unit's original unit_cost.
+#                 for unit in selected_units:
+#                     unit.warehouse_stock = destination_stock
+#                     unit.rack = None
+#                     unit.shelf = None
+
+#                     unit.save(
+#                         update_fields=[
+#                             "warehouse_stock",
+#                             "rack",
+#                             "shelf",
+#                             "updated_at",
+#                         ]
+#                     )
+
+#                 # 11. Link transferred units to the movement.
+#                 movement.units.set(selected_units)
+
+#                 # 12. Preserve the existing response structure.
+#                 return Response(
+#                     {
+#                         "success": True,
+#                         "message": "Stock transferred successfully.",
+#                         "data": {
+#                             "movement_id": movement.id,
+#                             "transaction_number": (
+#                                 movement.transaction_number
+#                             ),
+#                             "movement_type": movement.movement_type,
+#                             "raw_material": material.id,
+#                             "from_warehouse": source_warehouse.id,
+#                             "from_department": source_stock.department_id,
+#                             "to_warehouse": destination_warehouse.id,
+#                             "to_department": destination_stock.department_id,
+#                             "quantity_transferred": transferred_count,
+#                             "selection_mode": (
+#                                 "FIFO"
+#                                 if "quantity" in data
+#                                 else "INDIVIDUAL_UNITS"
+#                             ),
+#                             "transferred_units": [
+#                                 {
+#                                     "id": unit.id,
+#                                     "unit_code": unit.unit_code,
+#                                 }
+#                                 for unit in selected_units
+#                             ],
+#                             "transaction_date": (
+#                                 movement.transaction_date
+#                             ),
+#                             "remarks": movement.remarks,
+#                         },
+#                     },
+#                     status=status.HTTP_201_CREATED,
+#                 )
+
+#         except (
+#             RawMaterial.DoesNotExist,
+#             Warehouse.DoesNotExist,
+#             WarehouseDepartment.DoesNotExist,
+#             RawMaterialWarehouseStock.DoesNotExist,
+#         ):
+#             raise NotFound(
+#                 "Material, warehouse, department, or stock record "
+#                 "was not found."
+#             )
+
+
+
+
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.db import transaction
+from django.db.models import F
+from django.utils import timezone
+from django.core.exceptions import ValidationError as DjangoValidationError
+
+from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+# Import these from the actual apps where your models are defined.
+# from your_warehouse_app.models import (
+#     Warehouse,
+#     WarehouseDepartment,
+#     Rack,
+#     Shelf,
+# )
+# from your_raw_material_app.models import (
+#     RawMaterial,
+#     RawMaterialUnit,
+#     RawMaterialWarehouseStock,
+#     RawMaterialStockMovement,
+# )
+# Import RawMaterialInternalTransferSerializer and
+# generate_transaction_number from their existing locations.
+
+
 class RawMaterialInternalTransferView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -3119,7 +3524,118 @@ class RawMaterialInternalTransferView(APIView):
                         )
                     })
 
-                # 2. Find source aggregate stock.
+                # 2. Validate optional source rack and shelf.
+                # These fields are not required.
+                source_rack = None
+                source_shelf = None
+
+                if data.get("from_rack") is not None:
+                    source_rack = Rack.objects.get(
+                        id=data["from_rack"],
+                        company=company,
+                        warehouse=source_warehouse,
+                        is_active=True,
+                    )
+
+                if data.get("from_shelf") is not None:
+                    source_shelf = Shelf.objects.get(
+                        id=data["from_shelf"],
+                        company=company,
+                        rack__warehouse=source_warehouse,
+                        is_active=True,
+                    )
+
+                    if (
+                        source_rack
+                        and source_shelf.rack_id != source_rack.id
+                    ):
+                        raise ValidationError({
+                            "from_shelf": (
+                                "The selected shelf does not belong "
+                                "to the source rack."
+                            )
+                        })
+
+                    # If only a source shelf is specified, its rack
+                    # is the effective source rack.
+                    if source_rack is None:
+                        source_rack = source_shelf.rack
+
+                # 3. Validate optional destination department, rack,
+                # and shelf.
+                destination_department = None
+                destination_rack = None
+                destination_shelf = None
+
+                if data.get("to_department") is not None:
+                    destination_department = (
+                        WarehouseDepartment.objects.get(
+                            id=data["to_department"],
+                            warehouse=destination_warehouse,
+                        )
+                    )
+
+                if data.get("to_rack") is not None:
+                    destination_rack = Rack.objects.get(
+                        id=data["to_rack"],
+                        company=company,
+                        warehouse=destination_warehouse,
+                        is_active=True,
+                    )
+
+                if data.get("to_shelf") is not None:
+                    destination_shelf = Shelf.objects.get(
+                        id=data["to_shelf"],
+                        company=company,
+                        rack__warehouse=destination_warehouse,
+                        is_active=True,
+                    )
+
+                    if (
+                        destination_rack
+                        and destination_shelf.rack_id
+                        != destination_rack.id
+                    ):
+                        raise ValidationError({
+                            "to_shelf": (
+                                "The selected shelf does not belong "
+                                "to the destination rack."
+                            )
+                        })
+
+                    # A shelf determines its rack when no rack
+                    # was explicitly supplied.
+                    if destination_rack is None:
+                        destination_rack = destination_shelf.rack
+
+                # Validate that the selected rack belongs to the
+                # selected department when the rack has a department.
+                if (
+                    destination_department
+                    and destination_rack
+                    and destination_rack.department_id
+                    and destination_rack.department_id
+                    != destination_department.id
+                ):
+                    raise ValidationError({
+                        "to_rack": (
+                            "The selected rack does not belong "
+                            "to the destination department."
+                        )
+                    })
+
+                # If the department was omitted, infer it from the
+                # destination rack when the rack has one assigned.
+                if (
+                    destination_department is None
+                    and destination_rack
+                    and destination_rack.department_id
+                ):
+                    destination_department = (
+                        destination_rack.department
+                    )
+
+                # 4. Find and lock the source aggregate stock.
                 source_stock_qs = (
                     RawMaterialWarehouseStock.objects
                     .select_for_update()
@@ -3129,7 +3645,7 @@ class RawMaterialInternalTransferView(APIView):
                     )
                 )
 
-                if "from_department" in data:
+                if data.get("from_department") is not None:
                     source_stock_qs = source_stock_qs.filter(
                         department_id=data["from_department"]
                     )
@@ -3144,9 +3660,9 @@ class RawMaterialInternalTransferView(APIView):
                         )
                     })
 
-                # 3. Select available units.
-                # Quantity mode: FIFO.
-                # Unit-ID mode: exact selected units.
+                # 5. Select available units.
+                # Optional source rack/shelf filters are applied only
+                # when supplied. Quantity mode remains FIFO.
                 units_qs = (
                     RawMaterialUnit.objects
                     .select_for_update(of=("self",))
@@ -3157,13 +3673,18 @@ class RawMaterialInternalTransferView(APIView):
                     )
                 )
 
+                if source_rack is not None:
+                    units_qs = units_qs.filter(rack=source_rack)
+
+                if source_shelf is not None:
+                    units_qs = units_qs.filter(shelf=source_shelf)
+
                 if "quantity" in data:
                     requested_count = data["quantity"]
 
                     selected_units = list(
                         units_qs.order_by("id")[:requested_count]
                     )
-
                 else:
                     unit_ids = data["unit_ids"]
                     requested_count = len(unit_ids)
@@ -3178,7 +3699,8 @@ class RawMaterialInternalTransferView(APIView):
                         raise ValidationError({
                             "unit_ids": (
                                 "One or more selected units are unavailable, "
-                                "already moved, or not in the source stock."
+                                "already moved, or not in the source stock "
+                                "and selected source location."
                             )
                         })
 
@@ -3193,7 +3715,7 @@ class RawMaterialInternalTransferView(APIView):
 
                 transferred_count = len(selected_units)
 
-                # 4. Find or create destination aggregate stock.
+                # 6. Find or create destination aggregate stock.
                 destination_stock_qs = (
                     RawMaterialWarehouseStock.objects
                     .filter(
@@ -3202,10 +3724,10 @@ class RawMaterialInternalTransferView(APIView):
                     )
                 )
 
-                if "to_department" in data:
+                if destination_department is not None:
                     destination_stock_qs = (
                         destination_stock_qs.filter(
-                            department_id=data["to_department"]
+                            department=destination_department
                         )
                     )
 
@@ -3216,24 +3738,20 @@ class RawMaterialInternalTransferView(APIView):
                 )
 
                 if destination_stock is None:
-
                     source_department = source_stock.department
 
-                    if "to_department" in data:
-                        destination_department = (
-                            WarehouseDepartment.objects.get(
-                                id=data["to_department"],
-                                warehouse=destination_warehouse,
-                            )
-                        )
-                    else:
+                    if destination_department is None:
                         if source_department is None:
                             raise ValidationError({
                                 "from_warehouse": (
-                                    "Source stock has no assigned department."
+                                    "Source stock has no assigned department. "
+                                    "Provide a destination department when "
+                                    "creating destination stock."
                                 )
                             })
 
+                        # Preserve existing behavior when the destination
+                        # department is not supplied.
                         destination_department, _ = (
                             WarehouseDepartment.objects.get_or_create(
                                 warehouse=destination_warehouse,
@@ -3257,8 +3775,8 @@ class RawMaterialInternalTransferView(APIView):
                         )
                     )
 
-                # 5. Calculate transfer cost using the selected units.
-                # Do not use source_stock.unit_cost for this calculation.
+                # 7. Calculate transfer cost from the selected units.
+                # Do not recalculate the historical costs.
                 transfer_cost = sum(
                     (
                         Decimal(str(unit.quantity))
@@ -3287,7 +3805,7 @@ class RawMaterialInternalTransferView(APIView):
                     rounding=ROUND_HALF_UP,
                 )
 
-                # Validate source quantity and valuation.
+                # 8. Validate source quantity and valuation.
                 if source_stock.quantity < transferred_count:
                     raise ValidationError({
                         "quantity": (
@@ -3303,7 +3821,7 @@ class RawMaterialInternalTransferView(APIView):
                         )
                     })
 
-                # 6. Update source quantity and total cost.
+                # 9. Update source stock quantity and total cost.
                 updated_source = (
                     RawMaterialWarehouseStock.objects
                     .filter(
@@ -3323,7 +3841,7 @@ class RawMaterialInternalTransferView(APIView):
                         )
                     })
 
-                # 7. Update destination quantity and total cost.
+                # 10. Update destination stock quantity and total cost.
                 RawMaterialWarehouseStock.objects.filter(
                     pk=destination_stock.pk
                 ).update(
@@ -3334,13 +3852,12 @@ class RawMaterialInternalTransferView(APIView):
                 source_stock.refresh_from_db()
                 destination_stock.refresh_from_db()
 
-                # 8. Generate the existing transfer transaction number.
+                # 11. Create the transfer movement.
                 transaction_number = generate_transaction_number(
                     RawMaterialStockMovement.MovementType.TRANSFER,
                     transaction_date,
                 )
 
-                # Store the average cost per transferred unit in the movement.
                 movement_unit_cost = (
                     transfer_cost / Decimal(transferred_count)
                 ).quantize(
@@ -3348,7 +3865,6 @@ class RawMaterialInternalTransferView(APIView):
                     rounding=ROUND_HALF_UP,
                 )
 
-                # 9. Create transfer movement.
                 movement = RawMaterialStockMovement(
                     transaction_number=transaction_number,
                     company=company,
@@ -3381,12 +3897,13 @@ class RawMaterialInternalTransferView(APIView):
 
                 movement.save()
 
-                # 10. Move units and clear rack/shelf assignments.
-                # Preserve each unit's original unit_cost.
+                # 12. Move units to destination.
+                # If destination rack/shelf are omitted, preserve the
+                # original behavior of clearing these assignments.
                 for unit in selected_units:
                     unit.warehouse_stock = destination_stock
-                    unit.rack = None
-                    unit.shelf = None
+                    unit.rack = destination_rack
+                    unit.shelf = destination_shelf
 
                     unit.save(
                         update_fields=[
@@ -3397,10 +3914,10 @@ class RawMaterialInternalTransferView(APIView):
                         ]
                     )
 
-                # 11. Link transferred units to the movement.
+                # 13. Link transferred units to the movement.
                 movement.units.set(selected_units)
 
-                # 12. Preserve the existing response structure.
+                # 14. Preserve the existing response structure.
                 return Response(
                     {
                         "success": True,
@@ -3442,11 +3959,13 @@ class RawMaterialInternalTransferView(APIView):
             RawMaterial.DoesNotExist,
             Warehouse.DoesNotExist,
             WarehouseDepartment.DoesNotExist,
+            Rack.DoesNotExist,
+            Shelf.DoesNotExist,
             RawMaterialWarehouseStock.DoesNotExist,
         ):
             raise NotFound(
-                "Material, warehouse, department, or stock record "
-                "was not found."
+                "Material, warehouse, department, rack, shelf, "
+                "or stock record was not found."
             )
 
 

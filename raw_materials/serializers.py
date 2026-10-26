@@ -1676,6 +1676,69 @@ from rest_framework import serializers
 from rest_framework import serializers
 
 
+# class RawMaterialInternalTransferSerializer(serializers.Serializer):
+#     raw_material = serializers.IntegerField()
+#     from_warehouse = serializers.IntegerField()
+#     to_warehouse = serializers.IntegerField()
+
+#     quantity = serializers.IntegerField(
+#         min_value=1,
+#         required=False,
+#     )
+#     unit_ids = serializers.ListField(
+#         child=serializers.IntegerField(min_value=1),
+#         required=False,
+#         allow_empty=False,
+#     )
+
+#     # Optional fields for the extended Warehouse Transaction screen.
+#     transfer_reference = serializers.CharField(
+#         required=False,
+#         allow_blank=True,
+#         allow_null=True,
+#     )
+#     from_department = serializers.IntegerField(required=False)
+#     to_department = serializers.IntegerField(required=False)
+#     from_rack = serializers.IntegerField(required=False, allow_null=True)
+#     from_shelf = serializers.IntegerField(required=False, allow_null=True)
+#     to_rack = serializers.IntegerField(required=False, allow_null=True)
+#     to_shelf = serializers.IntegerField(required=False, allow_null=True)
+
+#     transaction_date = serializers.DateField(required=False,allow_null=True)
+#     remarks = serializers.CharField(
+#         required=False,
+#         allow_blank=True,
+#         allow_null=True,
+#     )
+
+#     def validate(self, attrs):
+#         has_quantity = "quantity" in attrs
+#         has_unit_ids = "unit_ids" in attrs
+
+#         if has_quantity == has_unit_ids:
+#             raise serializers.ValidationError(
+#                 "Provide either quantity or unit_ids, but not both."
+#             )
+
+#         if attrs["from_warehouse"] == attrs["to_warehouse"]:
+#             raise serializers.ValidationError({
+#                 "to_warehouse": (
+#                     "Source and destination warehouses must be different."
+#                 )
+#             })
+
+#         if has_unit_ids and len(attrs["unit_ids"]) != len(
+#             set(attrs["unit_ids"])
+#         ):
+#             raise serializers.ValidationError({
+#                 "unit_ids": "Duplicate unit IDs are not allowed."
+#             })
+
+#         return attrs
+
+
+
+
 class RawMaterialInternalTransferSerializer(serializers.Serializer):
     raw_material = serializers.IntegerField()
     from_warehouse = serializers.IntegerField()
@@ -1685,26 +1748,46 @@ class RawMaterialInternalTransferSerializer(serializers.Serializer):
         min_value=1,
         required=False,
     )
+
     unit_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
         allow_empty=False,
     )
 
-    # Optional fields for the extended Warehouse Transaction screen.
+    # Optional fields for backward compatibility.
     transfer_reference = serializers.CharField(
         required=False,
         allow_blank=True,
         allow_null=True,
     )
+
     from_department = serializers.IntegerField(required=False)
     to_department = serializers.IntegerField(required=False)
-    from_rack = serializers.IntegerField(required=False, allow_null=True)
-    from_shelf = serializers.IntegerField(required=False, allow_null=True)
-    to_rack = serializers.IntegerField(required=False, allow_null=True)
-    to_shelf = serializers.IntegerField(required=False, allow_null=True)
 
-    transaction_date = serializers.DateField(required=False,allow_null=True)
+    from_rack = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+    )
+    from_shelf = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+    )
+    to_rack = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+    )
+    to_shelf = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+    )
+
+    transaction_date = serializers.DateField(
+        required=False,
+        allow_null=True,
+        input_formats=["%m/%d/%Y","%Y-%m-%d"],
+    )
+
     remarks = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -1735,6 +1818,7 @@ class RawMaterialInternalTransferSerializer(serializers.Serializer):
             })
 
         return attrs
+
 
 
 

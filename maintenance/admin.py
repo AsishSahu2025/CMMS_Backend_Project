@@ -11,25 +11,54 @@ from .models import (
 class MaintenanceTicketUpdateInline(admin.TabularInline):
     model = MaintenanceTicketUpdate
     extra = 0
-    readonly_fields = ("event_type", "status_at_event", "title", "remarks", "performed_by", "event_at", "created_at")
+    readonly_fields = (
+        "event_type",
+        "status_at_event",
+        "title",
+        "remarks",
+        "performed_by",
+        "event_at",
+        "created_at",
+    )
     can_delete = False
 
 
 class MaintenanceTicketAttachmentInline(admin.TabularInline):
     model = MaintenanceTicketAttachment
     extra = 0
-    readonly_fields = ("file", "title", "document_type", "uploaded_by", "created_at")
+    readonly_fields = (
+        "file",
+        "title",
+        "document_type",
+        "uploaded_by",
+        "created_at",
+    )
 
 
 class TicketVisitInline(admin.TabularInline):
     model = TicketVisit
     extra = 0
-    readonly_fields = ("visited_by", "visit_status", "planned_visit_date", "check_in_at", "check_out_at", "visit_location", "created_at")
+    readonly_fields = (
+        "visited_by",
+        "visit_status",
+        "planned_visit_date",
+        "check_in_at",
+        "check_out_at",
+        "visit_location",
+        "created_at",
+    )
 
 
 class TicketSparePartInline(admin.TabularInline):
     model = TicketSparePart
     extra = 0
+    raw_id_fields = (
+        "component",
+        "raw_material",
+        "from_warehouse",
+        "stock_movement",
+        "raw_material_stock_movement",
+    )
 
 
 @admin.register(MaintenanceTicket)
@@ -39,7 +68,8 @@ class MaintenanceTicketAdmin(admin.ModelAdmin):
         "maintenance_type",
         "company",
         "site_location",
-        "asset_name",
+        "component",
+        "raw_material",
         "priority",
         "status",
         "resolution_type",
@@ -48,20 +78,45 @@ class MaintenanceTicketAdmin(admin.ModelAdmin):
         "reported_at",
         "completed_at",
     )
-    list_filter = ("maintenance_type", "status", "priority", "engineer_type", "resolution_type", "reported_at")
+
+    list_filter = (
+        "maintenance_type",
+        "status",
+        "priority",
+        "engineer_type",
+        "resolution_type",
+        "reported_at",
+    )
+
     search_fields = (
         "ticket_number",
         "site_location",
-        "asset_name",
-        "asset_code",
         "batch_number",
         "serial_number",
-        "company__name",
+        "company__company_name",
+        "component__component_name",
+        "component__component_code",
+        "raw_material__name",
+        "raw_material__code",
     )
-    readonly_fields = ("ticket_number", "created_at", "updated_at")
-    raw_id_fields = ("company", "component", "assigned_engineer", "reported_by")
+
+    readonly_fields = (
+        "ticket_number",
+        "created_at",
+        "updated_at",
+    )
+
+    raw_id_fields = (
+        "company",
+        "component",
+        "raw_material",
+        "assigned_engineer",
+        "reported_by",
+    )
+
     date_hierarchy = "reported_at"
     ordering = ("-reported_at", "-id")
+
     inlines = [
         MaintenanceTicketUpdateInline,
         TicketVisitInline,
@@ -72,9 +127,22 @@ class MaintenanceTicketAdmin(admin.ModelAdmin):
 
 @admin.register(MaintenanceTicketUpdate)
 class MaintenanceTicketUpdateAdmin(admin.ModelAdmin):
-    list_display = ("id", "ticket", "event_type", "status_at_event", "title", "performed_by", "event_at")
+    list_display = (
+        "id",
+        "ticket",
+        "event_type",
+        "status_at_event",
+        "title",
+        "performed_by",
+        "event_at",
+    )
+
     list_filter = ("event_type", "event_at")
-    search_fields = ("ticket__ticket_number", "title", "remarks")
+    search_fields = (
+        "ticket__ticket_number",
+        "title",
+        "remarks",
+    )
     raw_id_fields = ("ticket", "performed_by")
     readonly_fields = ("created_at",)
     ordering = ("-event_at", "-id")
@@ -82,9 +150,20 @@ class MaintenanceTicketUpdateAdmin(admin.ModelAdmin):
 
 @admin.register(MaintenanceTicketAttachment)
 class MaintenanceTicketAttachmentAdmin(admin.ModelAdmin):
-    list_display = ("id", "ticket", "title", "document_type", "uploaded_by", "created_at")
+    list_display = (
+        "id",
+        "ticket",
+        "title",
+        "document_type",
+        "uploaded_by",
+        "created_at",
+    )
+
     list_filter = ("document_type", "created_at")
-    search_fields = ("ticket__ticket_number", "title")
+    search_fields = (
+        "ticket__ticket_number",
+        "title",
+    )
     raw_id_fields = ("ticket", "uploaded_by")
     readonly_fields = ("created_at",)
 
@@ -101,15 +180,49 @@ class TicketVisitAdmin(admin.ModelAdmin):
         "check_out_at",
         "visit_location",
     )
+
     list_filter = ("visit_status", "planned_visit_date")
-    search_fields = ("ticket__ticket_number", "visit_location")
+    search_fields = (
+        "ticket__ticket_number",
+        "visit_location",
+    )
     raw_id_fields = ("ticket", "visited_by")
     readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(TicketSparePart)
 class TicketSparePartAdmin(admin.ModelAdmin):
-    list_display = ("id", "ticket", "part_name", "part_code", "component", "quantity", "from_warehouse", "created_at")
-    search_fields = ("ticket__ticket_number", "part_name", "part_code")
-    raw_id_fields = ("ticket", "component", "from_warehouse", "stock_movement")
+    list_display = (
+        "id",
+        "ticket",
+        "part_name",
+        "part_code",
+        "component",
+        "raw_material",
+        "quantity",
+        "from_warehouse",
+        "stock_movement",
+        "raw_material_stock_movement",
+        "created_at",
+    )
+
+    search_fields = (
+        "ticket__ticket_number",
+        "part_name",
+        "part_code",
+        "component__component_name",
+        "component__component_code",
+        "raw_material__name",
+        "raw_material__code",
+    )
+
+    raw_id_fields = (
+        "ticket",
+        "component",
+        "raw_material",
+        "from_warehouse",
+        "stock_movement",
+        "raw_material_stock_movement",
+    )
+
     readonly_fields = ("created_at",)

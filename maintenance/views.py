@@ -44,7 +44,7 @@ def _log_update(
 
 
 # =========================================================
-# Overview (counts + trend)
+# Overview
 # =========================================================
 class MaintenanceOverviewAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -71,6 +71,7 @@ class MaintenanceOverviewAPIView(APIView):
             .annotate(count=Count("id"))
             .order_by("day")
         )
+
         trend_data = [
             {
                 "date": row["day"].isoformat() if row["day"] else None,
@@ -99,7 +100,7 @@ class MaintenanceOverviewAPIView(APIView):
 
 
 # =========================================================
-# Ticket list + create (raise ticket – minimal fields)
+# Ticket list and create
 # =========================================================
 class MaintenanceTicketListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -107,7 +108,12 @@ class MaintenanceTicketListCreateAPIView(APIView):
     def get(self, request):
         qs = (
             MaintenanceTicket.objects.filter(company=request.user)
-            .select_related("assigned_engineer", "component", "reported_by")
+            .select_related(
+                "assigned_engineer",
+                "component",
+                "raw_material",
+                "reported_by",
+            )
             .order_by("-reported_at", "-id")
         )
 
@@ -128,9 +134,12 @@ class MaintenanceTicketListCreateAPIView(APIView):
             qs = qs.filter(
                 Q(ticket_number__icontains=search)
                 | Q(site_location__icontains=search)
-                | Q(asset_name__icontains=search)
-                | Q(asset_code__icontains=search)
                 | Q(batch_number__icontains=search)
+                | Q(serial_number__icontains=search)
+                | Q(component__component_name__icontains=search)
+                | Q(component__component_code__icontains=search)
+                | Q(raw_material__name__icontains=search)
+                | Q(raw_material__code__icontains=search)
             )
 
         unresolved_only = request.query_params.get("unresolved")
@@ -143,6 +152,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
             )
 
         serializer = MaintenanceTicketListSerializer(qs, many=True)
+
         return Response(
             {
                 "success": True,
@@ -156,10 +166,11 @@ class MaintenanceTicketListCreateAPIView(APIView):
     def post(self, request):
         serializer = MaintenanceTicketCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
         ticket = serializer.save(
             company=request.user,
             reported_by=request.user,
-            status=MaintenanceTicket.Status.OPEN,
+            status=MaintenanceTicket.Status.RAISED,
         )
 
         _log_update(
@@ -168,18 +179,20 @@ class MaintenanceTicketListCreateAPIView(APIView):
             "Ticket created.",
             request.user,
             remarks="Ticket created.",
-            status_at_event=MaintenanceTicket.Status.OPEN,
+            status_at_event=MaintenanceTicket.Status.RAISED,
         )
 
         return Response(
             {
                 "success": True,
                 "message": "Ticket created successfully.",
-                "data": MaintenanceTicketSerializer(ticket).data,
+                "data": MaintenanceTicketSerializer(
+                    ticket,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
-
 
 # =========================================================
 # Ticket detail
@@ -190,7 +203,11 @@ class MaintenanceTicketDetailAPIView(APIView):
     def get_object(self, pk, user):
         return get_object_or_404(
             MaintenanceTicket.objects.select_related(
-                "assigned_engineer", "component", "reported_by"
+                "company",
+                "assigned_engineer",
+                "component",
+                "raw_material",
+                "reported_by",
             ),
             pk=pk,
             company=user,
@@ -198,16 +215,37 @@ class MaintenanceTicketDetailAPIView(APIView):
 
     def get(self, request, pk):
         ticket = self.get_object(pk, request.user)
-        data = MaintenanceTicketSerializer(ticket).data
+
+        data = MaintenanceTicketSerializer(
+            ticket,
+            context={"request": request},
+        ).data
+
         data["updates"] = MaintenanceTicketUpdateSerializer(
-            ticket.updates.all().order_by("event_at", "id"), many=True
+            ticket.updates.all().order_by("event_at", "id"),
+            many=True,
         ).data
+
         data["attachments"] = MaintenanceTicketAttachmentSerializer(
-            ticket.attachments.all(), many=True, context={"request": request}
+            ticket.attachments.all(),
+            many=True,
+            context={"request": request},
         ).data
-        data["visits"] = TicketVisitSerializer(ticket.visits.all(), many=True).data
+
+        data["visits"] = TicketVisitSerializer(
+            ticket.visits.all(),
+            many=True,
+        ).data
+
         data["spare_parts"] = TicketSparePartSerializer(
-            ticket.spare_parts.all(), many=True
+            ticket.spare_parts.select_related(
+                "component",
+                "raw_material",
+                "from_warehouse",
+                "stock_movement",
+                "raw_material_stock_movement",
+            ),
+            many=True,
         ).data
 
         return Response(
@@ -221,8 +259,12 @@ class MaintenanceTicketDetailAPIView(APIView):
 
     def patch(self, request, pk):
         ticket = self.get_object(pk, request.user)
+
         serializer = MaintenanceTicketSerializer(
-            ticket, data=request.data, partial=True
+            ticket,
+            data=request.data,
+            partial=True,
+            context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -238,13 +280,18 @@ class MaintenanceTicketDetailAPIView(APIView):
 
 
 # =========================================================
-# Assign engineer 
+# Assign engineer
 # =========================================================
 class AssignEngineerAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         serializer = AssignEngineerSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -255,6 +302,7 @@ class AssignEngineerAPIView(APIView):
         ticket.expected_resolution_date = data.get("expected_resolution_date")
         ticket.assignment_remarks = data.get("assignment_remarks") or ""
         ticket.status = MaintenanceTicket.Status.ASSIGNED
+
         ticket.save(
             update_fields=[
                 "assigned_engineer",
@@ -268,8 +316,11 @@ class AssignEngineerAPIView(APIView):
         )
 
         eng_name = getattr(
-            data["assigned_engineer"], "email", str(data["assigned_engineer"])
-        )
+            data["assigned_engineer"],
+            "email",
+            None,
+        ) or str(data["assigned_engineer"])
+
         _log_update(
             ticket,
             MaintenanceTicketUpdate.EventType.ASSIGNED,
@@ -292,42 +343,58 @@ class AssignEngineerAPIView(APIView):
             {
                 "success": True,
                 "message": "Engineer assigned successfully.",
-                "data": MaintenanceTicketSerializer(ticket).data,
+                "data": MaintenanceTicketSerializer(
+                    ticket,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )
 
 
 # =========================================================
-# Visit check-in / check-out
+# Visit check-in
 # =========================================================
 class TicketVisitCheckInAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         serializer = TicketVisitCheckInSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
         visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
+
         if not visit:
-            visit = TicketVisit(ticket=ticket, visited_by=request.user)
+            visit = TicketVisit(
+                ticket=ticket,
+                visited_by=request.user,
+            )
 
         visit.visited_by = request.user
         visit.visit_status = TicketVisit.VisitStatus.CHECKED_IN
         visit.check_in_at = data.get("check_in_at") or timezone.now()
         visit.visit_location = data.get("visit_location") or ticket.site_location
+
         if data.get("latitude") is not None:
             visit.latitude = data["latitude"]
+
         if data.get("longitude") is not None:
             visit.longitude = data["longitude"]
+
         if data.get("remarks"):
             visit.remarks = data["remarks"]
+
         visit.save()
 
         if ticket.status in (
-            MaintenanceTicket.Status.OPEN,
+            MaintenanceTicket.Status.RAISED,
             MaintenanceTicket.Status.ASSIGNED,
             MaintenanceTicket.Status.UNDER_REVIEW,
         ):
@@ -353,24 +420,46 @@ class TicketVisitCheckInAPIView(APIView):
         )
 
 
+# =========================================================
+# Visit check-out
+# =========================================================
 class TicketVisitCheckOutAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
 
         if not visit:
             return Response(
-                {"success": False, "message": "No visit found for this ticket."},
+                {
+                    "success": False,
+                    "message": "No visit found for this ticket.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         visit.check_out_at = request.data.get("check_out_at") or timezone.now()
         visit.visit_status = TicketVisit.VisitStatus.COMPLETED
+
         if request.data.get("remarks"):
             visit.remarks = request.data.get("remarks")
+
         visit.save()
+
+        _log_update(
+            ticket,
+            MaintenanceTicketUpdate.EventType.ONSITE_VISIT,
+            "Site check-out",
+            request.user,
+            remarks=visit.remarks or "",
+            status_at_event=ticket.status,
+        )
 
         return Response(
             {
@@ -389,15 +478,49 @@ class TicketAddUpdateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         event_type = request.data.get(
-            "event_type", MaintenanceTicketUpdate.EventType.REMARK
+            "event_type",
+            MaintenanceTicketUpdate.EventType.REMARK,
         )
         title = request.data.get("title") or event_type
         remarks = request.data.get("remarks") or ""
         new_status = request.data.get("status")
 
+        if event_type not in dict(MaintenanceTicketUpdate.EventType.choices):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid event type.",
+                    "data": {
+                        "allowed_event_types": list(
+                            dict(MaintenanceTicketUpdate.EventType.choices).keys()
+                        )
+                    },
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         if new_status:
+            valid_statuses = dict(MaintenanceTicket.Status.choices)
+
+            if new_status.upper() not in valid_statuses:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid ticket status.",
+                        "data": {
+                            "allowed_statuses": list(valid_statuses.keys())
+                        },
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             ticket.status = new_status.upper()
             ticket.save(update_fields=["status", "updated_at"])
 
@@ -428,11 +551,20 @@ class TicketAttachmentListCreateAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
-        qs = ticket.attachments.all()
-        serializer = MaintenanceTicketAttachmentSerializer(
-            qs, many=True, context={"request": request}
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
         )
+
+        qs = ticket.attachments.all()
+
+        serializer = MaintenanceTicketAttachmentSerializer(
+            qs,
+            many=True,
+            context={"request": request},
+        )
+
         return Response(
             {
                 "success": True,
@@ -444,14 +576,23 @@ class TicketAttachmentListCreateAPIView(APIView):
         )
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         files = request.FILES.getlist("files") or request.FILES.getlist("file")
+
         if not files and request.FILES.get("file"):
             files = [request.FILES.get("file")]
 
         if not files:
             return Response(
-                {"success": False, "message": "No file provided."},
+                {
+                    "success": False,
+                    "message": "No file provided.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -459,23 +600,39 @@ class TicketAttachmentListCreateAPIView(APIView):
             request.data.get("document_type")
             or MaintenanceTicketAttachment.DocumentType.OTHER
         )
+
+        valid_doc_types = dict(MaintenanceTicketAttachment.DocumentType.choices)
+
+        if doc_type not in valid_doc_types:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid document type.",
+                    "data": {"allowed_types": list(valid_doc_types.keys())},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         created = []
-        for f in files:
-            att = MaintenanceTicketAttachment.objects.create(
+
+        for uploaded_file in files:
+            attachment = MaintenanceTicketAttachment.objects.create(
                 ticket=ticket,
-                file=f,
-                title=getattr(f, "name", "") or "",
+                file=uploaded_file,
+                title=getattr(uploaded_file, "name", "") or "",
                 document_type=doc_type,
                 uploaded_by=request.user,
             )
-            created.append(att)
+            created.append(attachment)
 
         return Response(
             {
                 "success": True,
                 "message": f"{len(created)} attachment(s) uploaded.",
                 "data": MaintenanceTicketAttachmentSerializer(
-                    created, many=True, context={"request": request}
+                    created,
+                    many=True,
+                    context={"request": request},
                 ).data,
             },
             status=status.HTTP_201_CREATED,
@@ -483,15 +640,28 @@ class TicketAttachmentListCreateAPIView(APIView):
 
 
 # =========================================================
-# Spare parts
+# Spare parts: Component or Raw Material
 # =========================================================
 class TicketSparePartListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
-        qs = ticket.spare_parts.all()
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
+        qs = ticket.spare_parts.select_related(
+            "component",
+            "raw_material",
+            "from_warehouse",
+            "stock_movement",
+            "raw_material_stock_movement",
+        )
+
         serializer = TicketSparePartSerializer(qs, many=True)
+
         return Response(
             {
                 "success": True,
@@ -503,7 +673,12 @@ class TicketSparePartListCreateAPIView(APIView):
         )
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         serializer = TicketSparePartSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         spare = serializer.save(ticket=ticket)
@@ -512,20 +687,28 @@ class TicketSparePartListCreateAPIView(APIView):
             {
                 "success": True,
                 "message": "Spare part added successfully.",
-                "data": TicketSparePartSerializer(spare).data,
+                "data": TicketSparePartSerializer(
+                    spare,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )
 
 
 # =========================================================
-# Resolve ticket (Repaired / Replaced)
+# Resolve ticket
 # =========================================================
 class ResolveTicketAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_object_or_404(MaintenanceTicket, pk=pk, company=request.user)
+        ticket = get_object_or_404(
+            MaintenanceTicket,
+            pk=pk,
+            company=request.user,
+        )
+
         serializer = ResolveTicketSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -535,6 +718,7 @@ class ResolveTicketAPIView(APIView):
         ticket.work_performed = data.get("work_performed") or ""
         ticket.remarks = data.get("remarks") or ticket.remarks
         ticket.completed_at = data.get("completed_at") or timezone.now()
+
         ticket.save(
             update_fields=[
                 "status",
@@ -549,7 +733,7 @@ class ResolveTicketAPIView(APIView):
         _log_update(
             ticket,
             MaintenanceTicketUpdate.EventType.RESOLVED,
-            f"Ticket resolved – {data['resolution_type']}",
+            f"Ticket resolved - {data['resolution_type']}",
             request.user,
             remarks=data.get("work_performed") or data.get("remarks") or "",
             status_at_event=MaintenanceTicket.Status.RESOLVED,
@@ -559,7 +743,10 @@ class ResolveTicketAPIView(APIView):
             {
                 "success": True,
                 "message": "Ticket resolved successfully.",
-                "data": MaintenanceTicketSerializer(ticket).data,
+                "data": MaintenanceTicketSerializer(
+                    ticket,
+                    context={"request": request},
+                ).data,
             },
             status=status.HTTP_200_OK,
         )

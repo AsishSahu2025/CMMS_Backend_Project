@@ -12,10 +12,11 @@ class MaintenanceTicket(models.Model):
         CRITICAL = "CRITICAL", "Critical"
 
     class Status(models.TextChoices):
-        OPEN = "OPEN", "Open"
+        RAISED = "RAISED", "Raised"
         UNDER_REVIEW = "UNDER_REVIEW", "Under Review"
         ASSIGNED = "ASSIGNED", "Assigned"
         IN_PROGRESS = "IN_PROGRESS", "In Progress"
+        UNRESOLVED = "UNRESOLVED", "Unresolved"
         RESOLVED = "RESOLVED", "Resolved"
         CANCELLED = "CANCELLED", "Cancelled"
 
@@ -36,13 +37,12 @@ class MaintenanceTicket(models.Model):
     maintenance_type = models.CharField(max_length=20, choices=MaintenanceType.choices, default=MaintenanceType.ONSITE)
     site_location = models.CharField(max_length=255)
     component = models.ForeignKey("components.Component", on_delete=models.PROTECT, related_name="maintenance_tickets", null=True, blank=True)
-    asset_name = models.CharField(max_length=255, blank=True, null=True)
-    asset_code = models.CharField(max_length=100, blank=True, null=True)
+    raw_material = models.ForeignKey("raw_materials.RawMaterial", on_delete=models.PROTECT, related_name="maintenance_tickets", null=True, blank=True)
     serial_number = models.CharField(max_length=100, blank=True, null=True)
     batch_number = models.CharField(max_length=100, blank=True, null=True)
     issue_category = models.CharField(max_length=100, blank=True, null=True)
     priority = models.CharField(max_length=20, choices=Priority.choices, default=Priority.MEDIUM)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.RAISED)
     resolution_type = models.CharField(max_length=20, choices=ResolutionType.choices, blank=True, null=True)
     sla_level = models.CharField(max_length=50, blank=True, null=True)
     description = models.TextField()
@@ -92,7 +92,6 @@ class MaintenanceTicket(models.Model):
         if not self.ticket_number:
             self.ticket_number = self._generate_ticket_number()
         super().save(*args, **kwargs)
-
 
 
 class MaintenanceTicketUpdate(models.Model):
@@ -197,17 +196,28 @@ class TicketSparePart(models.Model):
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="spare_parts")
     component = models.ForeignKey("components.Component", on_delete=models.PROTECT, related_name="ticket_spare_parts", null=True, blank=True)
+    raw_material = models.ForeignKey("raw_materials.RawMaterial", on_delete=models.PROTECT, related_name="ticket_spare_parts", null=True, blank=True)
     part_name = models.CharField(max_length=255, blank=True, null=True)
     part_code = models.CharField(max_length=100, blank=True, null=True)
     quantity = models.PositiveIntegerField(default=1)
     from_warehouse = models.ForeignKey("warehouses.Warehouse", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
     stock_movement = models.ForeignKey("components.ComponentStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
+    raw_material_stock_movement = models.ForeignKey("raw_materials.RawMaterialStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
     remarks = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "maintenance_ticket_spare_parts"
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(component__isnull=False, raw_material__isnull=True)
+                    | models.Q(component__isnull=True, raw_material__isnull=False)
+                ),
+                name="ticket_spare_part_exactly_one_asset",
+            ),
+        ]
 
     def __str__(self):
-        return f"{self.ticket.ticket_number} - {self.part_name or self.component_id}"
+        return f"{self.ticket.ticket_number} - {self.part_name or self.component_id or self.raw_material_id}"

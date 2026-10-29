@@ -323,7 +323,7 @@ class ProductCreateSerializer(serializers.ModelSerializer):
 #                   PRODUCT UPDATE
 # =====================================================
 class ProductUpdateSerializer(serializers.ModelSerializer):
-    warehouse_stocks = ProductWarehouseStockSerializer(many=True, required=False)
+    warehouse_stocks = ProductWarehouseStockSerializer(many=True, read_only=True)
     components = ProductComponentUsageSerializer(many=True, required=False)
     raw_materials = ProductRawMaterialUsageSerializer(many=True, required=False)
 
@@ -639,13 +639,11 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                 quantity = item["quantity"]
                 unit = item.get("unit", "PCS")
 
-                # Try to find existing active link
                 existing = ProductComponent.objects.filter(
                     product=instance, component=component, is_active=True
                 ).first()
 
                 if existing:
-                    # Update quantity/unit only – do NOT consume stock again
                     existing.quantity = quantity
                     existing.unit = unit
                     existing.save()
@@ -712,7 +710,6 @@ class ProductUpdateSerializer(serializers.ModelSerializer):
                     )
                     received_comp_ids.add(new_comp.id)
 
-            # Soft-delete removed components
             to_deactivate = existing_comp_ids - received_comp_ids
             if to_deactivate:
                 ProductComponent.objects.filter(
@@ -875,7 +872,6 @@ class ProductListSerializer(serializers.ModelSerializer):
         ]
 
     def get_components(self, obj):
-        # Prefer prefetched data if available
         comps = getattr(obj, "prefetched_components", None)
         if comps is None:
             comps = ProductComponent.objects.filter(
@@ -1149,9 +1145,6 @@ class ProductStockTransferSerializer(serializers.Serializer):
                     )
                 }
             )
-
-        # Optional: check available quantity here if you want
-        # (the view can also do it)
 
         return attrs
 

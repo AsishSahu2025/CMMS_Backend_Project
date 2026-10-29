@@ -14,6 +14,7 @@ urlpatterns = [
     path('warehouses/', include("warehouses.urls")),
     path("raw-materials/", include("raw_materials.urls")),
     path("bom/", include("bom.urls")),
+    path("maintenance/", include("maintenance.urls")),
 ]
 
 if settings.DEBUG:

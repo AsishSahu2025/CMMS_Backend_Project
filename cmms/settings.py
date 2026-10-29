@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'warehouses',
     'raw_materials',
     'bom',
+    'maintenance',
 ]
 
 

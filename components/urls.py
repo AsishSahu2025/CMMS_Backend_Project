@@ -83,7 +83,6 @@ urlpatterns = [
     path("import/", ComponentImportView.as_view()),
     path("export/", ComponentExportView.as_view()),
 
-
     # =========================================================
     # Component Documents
     # =========================================================
@@ -96,7 +95,7 @@ urlpatterns = [
     path("document/restore/<int:pk>/", ComponentDocumentRestoreAPIView.as_view()),
 
     # =========================================================
-    # Component Warehouse Stock
+    #               Component Warehouse Stock
     # =========================================================
     path("stock/create/", ComponentWarehouseStockCreateAPIView.as_view()),
     path("stock/list/", ComponentWarehouseStockListAPIView.as_view()),
@@ -112,7 +111,7 @@ urlpatterns = [
     path("stock-out/", ComponentStockOutAPIView.as_view()),
 
     # =========================================================
-    # Stock Movement Audit
+    #               Stock Movement Audit
     # =========================================================
     path("stock-movement/list/", ComponentStockMovementListAPIView.as_view()),
     path("stock-movement/<int:pk>/", ComponentStockMovementRetrieveAPIView.as_view()),

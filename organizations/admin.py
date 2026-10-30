@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Company
+from .models import Company, Engineer
 
 
 @admin.register(Company)
@@ -30,3 +30,46 @@ class CompanyAdmin(admin.ModelAdmin):
     ordering = (
         "company_name",
     )
+
+
+@admin.register(Engineer)
+class EngineerAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "name",
+        "engineer_type",
+        "company",
+        "service_provider",
+        "phone",
+        "email",
+        "is_active",
+        "created_at",
+    )
+
+    list_filter = (
+        "engineer_type",
+        "company",
+        "service_provider",
+        "is_active",
+        "created_at",
+    )
+
+    search_fields = (
+        "name",
+        "phone",
+        "email",
+        "company__company_name",
+        "service_provider__name",
+    )
+
+    list_select_related = (
+        "company",
+        "service_provider",
+    )
+
+    ordering = ("-created_at",)
+
+    readonly_fields = ("created_at",)
+
+    list_per_page = 25

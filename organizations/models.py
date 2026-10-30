@@ -26,3 +26,25 @@ class Company(models.Model):
 
     def __str__(self):
         return self.company_name
+
+
+class Engineer(models.Model):
+
+    class EngineerType(models.TextChoices):
+        IN_HOUSE = "IN_HOUSE", "In-house"
+        THIRD_PARTY = "THIRD_PARTY", "Third-party"
+
+    company = models.ForeignKey("organizations.Company", on_delete=models.CASCADE, related_name="engineers",)
+    service_provider = models.ForeignKey("maintenance.ServiceProvider", on_delete=models.SET_NULL,related_name="engineers", blank=True, null=True,)
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=30, blank=True, null=True)
+    email = models.EmailField(blank=True, null=True)
+    engineer_type = models.CharField(max_length=20, choices=EngineerType.choices,)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "engineers"
+
+    def __str__(self):
+        return self.name

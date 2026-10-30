@@ -3,6 +3,7 @@ from .models import (
     MaintenanceTicket,
     MaintenanceTicketUpdate,
     MaintenanceTicketAttachment,
+    ServiceProvider,
     TicketVisit,
     TicketSparePart,
 )
@@ -64,6 +65,7 @@ class TicketSparePartInline(admin.TabularInline):
 @admin.register(MaintenanceTicket)
 class MaintenanceTicketAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "ticket_number",
         "maintenance_type",
         "company",
@@ -226,3 +228,39 @@ class TicketSparePartAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = ("created_at",)
+
+
+@admin.register(ServiceProvider)
+class ServiceProviderAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "company",
+        "name",
+        "contact_person",
+        "phone",
+        "email",
+        "is_active",
+        "created_at",
+    )
+
+    list_filter = (
+        "is_active",
+        "company",
+        "created_at",
+    )
+
+    search_fields = (
+        "name",
+        "contact_person",
+        "phone",
+        "email",
+        "company__company_name",
+    )
+
+    list_select_related = ("company",)
+
+    ordering = ("-created_at",)
+
+    readonly_fields = ("created_at",)
+
+    list_per_page = 25

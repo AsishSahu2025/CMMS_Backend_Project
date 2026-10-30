@@ -2,6 +2,8 @@ from django.db import models
 from django.utils import timezone
 from django.conf import settings
 
+from organizations.models import Engineer
+
 
 class MaintenanceTicket(models.Model):
 
@@ -48,7 +50,8 @@ class MaintenanceTicket(models.Model):
     description = models.TextField()
     work_performed = models.TextField(blank=True, null=True)
     remarks = models.TextField(blank=True, null=True)
-    assigned_engineer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_maintenance_tickets")
+    assigned_engineer = models.ForeignKey(Engineer, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_maintenance_tickets")
+    service_provider = models.ForeignKey("ServiceProvider", on_delete=models.SET_NULL, null=True, blank=True, related_name="maintenance_tickets",)
     engineer_type = models.CharField(max_length=20, choices=EngineerType.choices, blank=True, null=True)
     planned_visit_date = models.DateField(blank=True, null=True)
     expected_resolution_date = models.DateField(blank=True, null=True)
@@ -56,7 +59,7 @@ class MaintenanceTicket(models.Model):
     contact_person = models.CharField(max_length=150, blank=True, null=True)
     contact_no = models.CharField(max_length=30, blank=True, null=True)
     contact_email = models.EmailField(blank=True, null=True)
-    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="reported_maintenance_tickets")
+    reported_by = models.ForeignKey( "organizations.Company", on_delete=models.PROTECT, related_name="reported_maintenance_tickets")
     reported_at = models.DateTimeField(default=timezone.now)
     completed_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -73,6 +76,21 @@ class MaintenanceTicket(models.Model):
             models.Index(fields=["priority"]),
             models.Index(fields=["reported_at"]),
             models.Index(fields=["assigned_engineer"]),
+            models.Index(fields=["service_provider"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        engineer_type="THIRD_PARTY",
+                        service_provider__isnull=False,
+                    )
+                    | models.Q(engineer_type="IN_HOUSE")
+                    | models.Q(engineer_type__isnull=True)
+                    | models.Q(engineer_type="")
+                ),
+                name="third_party_requires_service_provider",
+            ),
         ]
 
     def __str__(self):
@@ -92,7 +110,6 @@ class MaintenanceTicket(models.Model):
         if not self.ticket_number:
             self.ticket_number = self._generate_ticket_number()
         super().save(*args, **kwargs)
-
 
 class MaintenanceTicketUpdate(models.Model):
 
@@ -116,7 +133,13 @@ class MaintenanceTicketUpdate(models.Model):
     status_at_event = models.CharField(max_length=20, blank=True, null=True)
     title = models.CharField(max_length=255)
     remarks = models.TextField(blank=True, null=True)
-    performed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="maintenance_ticket_updates")
+    performed_by = models.ForeignKey(
+        "organizations.Company",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_ticket_updates",
+    )
     event_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -143,7 +166,7 @@ class MaintenanceTicketAttachment(models.Model):
     file = models.FileField(upload_to="maintenance_tickets/%Y/%m/")
     title = models.CharField(max_length=255, blank=True, null=True)
     document_type = models.CharField(max_length=20, choices=DocumentType.choices, default=DocumentType.OTHER)
-    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="maintenance_ticket_attachments")
+    uploaded_by = models.ForeignKey("organizations.Company", on_delete=models.PROTECT, related_name="maintenance_ticket_attachments")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -163,7 +186,7 @@ class TicketVisit(models.Model):
         CANCELLED = "CANCELLED", "Cancelled"
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="visits")
-    visited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="maintenance_ticket_visits")
+    visited_by = models.ForeignKey("organizations.Company", on_delete=models.PROTECT, related_name="maintenance_ticket_visits")
     visit_status = models.CharField(max_length=20, choices=VisitStatus.choices, default=VisitStatus.SCHEDULED)
     planned_visit_date = models.DateField(blank=True, null=True)
     check_in_at = models.DateTimeField(blank=True, null=True)
@@ -221,3 +244,21 @@ class TicketSparePart(models.Model):
 
     def __str__(self):
         return f"{self.ticket.ticket_number} - {self.part_name or self.component_id or self.raw_material_id}"
+
+
+class ServiceProvider(models.Model):
+    company = models.ForeignKey("organizations.Company", on_delete=models.CASCADE, related_name="service_providers")
+    name = models.CharField(max_length=255)
+    contact_person = models.CharField(max_length=150, blank=True, null=True)
+    phone = models.CharField(max_length=30, blank=True, null=True)
+    email = models.EmailField(blank=True, null=True)
+    address = models.CharField(max_length=255, blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "service_providers"
+
+    def __str__(self):
+        return self.name
+

@@ -1,17 +1,63 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 
+from organizations.models import Engineer
+
 from .models import (
     MaintenanceTicket,
     MaintenanceTicketUpdate,
     MaintenanceTicketAttachment,
     TicketVisit,
     TicketSparePart,
+    ServiceProvider,
 )
 
 User = get_user_model()
 
 
+# =========================================================
+# Service Provider
+# =========================================================
+class ServiceProviderSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceProvider
+        fields = [
+            "id",
+            "name",
+            "contact_person",
+            "phone",
+            "email",
+            "address",
+            "is_active",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+
+class ServiceProviderCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceProvider
+        fields = [
+            "name",
+            "contact_person",
+            "phone",
+            "email",
+            "address",
+            "is_active",
+        ]
+        extra_kwargs = {
+            "name": {"required": True},
+            "contact_person": {"required": False, "allow_null": True},
+            "phone": {"required": False, "allow_null": True},
+            "email": {"required": False, "allow_null": True},
+            "address": {"required": False, "allow_null": True},
+            "is_active": {"required": False},
+        }
+
+
+# =========================================================
+# Ticket List
+# =========================================================
 class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     assigned_engineer_name = serializers.SerializerMethodField()
     engineer_type_display = serializers.CharField(
@@ -39,6 +85,9 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     raw_material_code = serializers.CharField(
         source="raw_material.code", read_only=True, default=None
     )
+    service_provider_name = serializers.CharField(
+        source="service_provider.name", read_only=True, default=None
+    )
 
     class Meta:
         model = MaintenanceTicket
@@ -65,6 +114,8 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
             "assigned_engineer_name",
             "engineer_type",
             "engineer_type_display",
+            "service_provider",
+            "service_provider_name",
             "reported_at",
             "completed_at",
         ]
@@ -86,13 +137,15 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
-
         user = obj.assigned_engineer
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
         )
 
 
+# =========================================================
+# Ticket Create
+# =========================================================
 class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -145,6 +198,9 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
         return attrs
 
 
+# =========================================================
+# Ticket Detail / Update
+# =========================================================
 class MaintenanceTicketSerializer(serializers.ModelSerializer):
     assigned_engineer_name = serializers.SerializerMethodField()
     reported_by_name = serializers.SerializerMethodField()
@@ -175,6 +231,21 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     )
     maintenance_type_display = serializers.CharField(
         source="get_maintenance_type_display", read_only=True, default=None
+    )
+    service_provider_name = serializers.CharField(
+        source="service_provider.name", read_only=True, default=None
+    )
+    service_provider_phone = serializers.CharField(
+        source="service_provider.phone", read_only=True, default=None
+    )
+    service_provider_email = serializers.CharField(
+        source="service_provider.email", read_only=True, default=None
+    )
+    service_provider_address = serializers.CharField(
+        source="service_provider.address", read_only=True, default=None
+    )
+    service_provider_contact_person = serializers.CharField(
+        source="service_provider.contact_person", read_only=True, default=None
     )
 
     class Meta:
@@ -210,6 +281,12 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "assigned_engineer_name",
             "engineer_type",
             "engineer_type_display",
+            "service_provider",
+            "service_provider_name",
+            "service_provider_phone",
+            "service_provider_email",
+            "service_provider_address",
+            "service_provider_contact_person",
             "planned_visit_date",
             "expected_resolution_date",
             "assignment_remarks",
@@ -231,6 +308,7 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "status",
             "assigned_engineer",
             "engineer_type",
+            "service_provider",
             "planned_visit_date",
             "expected_resolution_date",
             "assignment_remarks",
@@ -278,7 +356,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
-
         user = obj.assigned_engineer
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
@@ -287,13 +364,15 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     def get_reported_by_name(self, obj):
         if not obj.reported_by:
             return None
-
         user = obj.reported_by
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
         )
 
 
+# =========================================================
+# Timeline / Updates
+# =========================================================
 class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
     event_type_display = serializers.CharField(
         source="get_event_type_display", read_only=True
@@ -326,7 +405,6 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
     def get_performed_by_name(self, obj):
         if not obj.performed_by:
             return None
-
         user = obj.performed_by
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
@@ -335,11 +413,13 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
     def get_status_at_event_display(self, obj):
         if not obj.status_at_event:
             return None
-
         labels = dict(MaintenanceTicket.Status.choices)
         return labels.get(obj.status_at_event, obj.status_at_event)
 
 
+# =========================================================
+# Attachments
+# =========================================================
 class MaintenanceTicketAttachmentSerializer(serializers.ModelSerializer):
     document_type_display = serializers.CharField(
         source="get_document_type_display", read_only=True
@@ -365,25 +445,24 @@ class MaintenanceTicketAttachmentSerializer(serializers.ModelSerializer):
 
     def get_file_url(self, obj):
         request = self.context.get("request")
-
         if obj.file and request:
             return request.build_absolute_uri(obj.file.url)
-
         if obj.file:
             return obj.file.url
-
         return None
 
     def get_uploaded_by_name(self, obj):
         if not obj.uploaded_by:
             return None
-
         user = obj.uploaded_by
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
         )
 
 
+# =========================================================
+# Visits
+# =========================================================
 class TicketVisitSerializer(serializers.ModelSerializer):
     visit_status_display = serializers.CharField(
         source="get_visit_status_display", read_only=True
@@ -416,13 +495,15 @@ class TicketVisitSerializer(serializers.ModelSerializer):
     def get_visited_by_name(self, obj):
         if not obj.visited_by:
             return None
-
         user = obj.visited_by
         return getattr(user, "get_full_name", lambda: None)() or getattr(
             user, "email", str(user)
         )
 
 
+# =========================================================
+# Spare Parts
+# =========================================================
 class TicketSparePartSerializer(serializers.ModelSerializer):
     component_name = serializers.CharField(
         source="component.component_name", read_only=True, default=None
@@ -482,18 +563,77 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
         return attrs
 
 
+# =========================================================
+# Assign Engineer (supports In-house + Third-party)
+# =========================================================
+
+
+
 class AssignEngineerSerializer(serializers.Serializer):
-    assigned_engineer = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    assigned_engineer = serializers.PrimaryKeyRelatedField(
+        queryset=Engineer.objects.filter(is_active=True)
+    )
     engineer_type = serializers.ChoiceField(
-        choices=MaintenanceTicket.EngineerType.choices
+        choices=Engineer.EngineerType.choices
     )
-    planned_visit_date = serializers.DateField(required=False, allow_null=True)
-    expected_resolution_date = serializers.DateField(required=False, allow_null=True)
-    assignment_remarks = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
+    service_provider = serializers.PrimaryKeyRelatedField(
+        queryset=ServiceProvider.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    planned_visit_date = serializers.DateField(
+        required=False,
+        allow_null=True
+    )
+    expected_resolution_date = serializers.DateField(
+        required=False,
+        allow_null=True
     )
 
+    def validate(self, attrs):
+        request = self.context["request"]
+        engineer = attrs["assigned_engineer"]
+        engineer_type = attrs["engineer_type"]
+        service_provider = attrs.get("service_provider")
 
+        if engineer.company_id != request.user.id:
+            raise serializers.ValidationError({
+                "assigned_engineer": "Engineer does not belong to your company."
+            })
+
+        if engineer.engineer_type != engineer_type:
+            raise serializers.ValidationError({
+                "engineer_type": "Engineer type does not match the selected engineer."
+            })
+
+        if engineer_type == Engineer.EngineerType.IN_HOUSE:
+            if service_provider:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is not required for an in-house engineer."
+                })
+
+            if engineer.service_provider_id:
+                raise serializers.ValidationError({
+                    "assigned_engineer": "In-house engineer cannot be linked to a service provider."
+                })
+
+        if engineer_type == Engineer.EngineerType.THIRD_PARTY:
+            if not service_provider:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is required for a third-party engineer."
+                })
+
+            if engineer.service_provider_id != service_provider.id:
+                raise serializers.ValidationError({
+                    "service_provider": "Selected service provider does not match the engineer."
+                })
+
+        return attrs
+
+
+# =========================================================
+# Visit Check-in
+# =========================================================
 class TicketVisitCheckInSerializer(serializers.Serializer):
     check_in_at = serializers.DateTimeField(required=False)
     visit_location = serializers.CharField(
@@ -508,6 +648,9 @@ class TicketVisitCheckInSerializer(serializers.Serializer):
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
+# =========================================================
+# Resolve Ticket
+# =========================================================
 class ResolveTicketSerializer(serializers.Serializer):
     resolution_type = serializers.ChoiceField(
         choices=MaintenanceTicket.ResolutionType.choices
@@ -517,3 +660,24 @@ class ResolveTicketSerializer(serializers.Serializer):
     )
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     completed_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+# =========================================================
+# SERVICE PROVIDER
+# =========================================================
+class ServiceProviderSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ServiceProvider
+        fields = [
+            "id",
+            "company",
+            "name",
+            "contact_person",
+            "phone",
+            "email",
+            "address",
+            "is_active",
+            "created_at",
+        ]
+        read_only_fields = ["id", "company", "created_at"]

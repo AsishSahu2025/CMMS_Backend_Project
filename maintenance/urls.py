@@ -4,6 +4,8 @@ from .views import (
     MaintenanceTicketListCreateAPIView,
     MaintenanceTicketDetailAPIView,
     AssignEngineerAPIView,
+    ServiceProviderDetailAPIView,
+    ServiceProviderListCreateAPIView,
     TicketVisitCheckInAPIView,
     TicketVisitCheckOutAPIView,
     TicketAddUpdateAPIView,
@@ -23,4 +25,6 @@ urlpatterns = [
     path("tickets/<int:pk>/attachments/", TicketAttachmentListCreateAPIView.as_view(), name="maintenance-attachments"),
     path("tickets/<int:pk>/spare-parts/", TicketSparePartListCreateAPIView.as_view(), name="maintenance-spare-parts"),
     path("tickets/<int:pk>/resolve/", ResolveTicketAPIView.as_view(), name="maintenance-resolve"),
+    path("service-providers/", ServiceProviderListCreateAPIView.as_view(), name="service-provider-list-create",),
+    path("service-providers/<int:pk>/", ServiceProviderDetailAPIView.as_view(), name="service-provider-detail",),
 ]

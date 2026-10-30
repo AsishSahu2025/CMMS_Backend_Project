@@ -1,5 +1,7 @@
 from rest_framework import serializers
-from .models import Company
+
+from maintenance.models import ServiceProvider
+from .models import Company, Engineer
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -67,3 +69,57 @@ class CompanySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Password must be at least 8 characters.")
 
         return value
+
+class EngineerSerializer(serializers.ModelSerializer):
+
+    service_provider = serializers.PrimaryKeyRelatedField(
+        queryset=ServiceProvider.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = Engineer
+        fields = [
+            "id",
+            "name",
+            "phone",
+            "email",
+            "engineer_type",
+            "service_provider",
+            "is_active",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    def validate(self, attrs):
+        company = self.context["company"]
+
+        engineer_type = attrs.get(
+            "engineer_type",
+            getattr(self.instance, "engineer_type", None)
+        )
+
+        service_provider = attrs.get(
+            "service_provider",
+            getattr(self.instance, "service_provider", None)
+        )
+
+        if engineer_type == Engineer.EngineerType.IN_HOUSE:
+            if service_provider:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is not allowed for an in-house engineer."
+                })
+
+        elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
+            if not service_provider:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is required for a third-party engineer."
+                })
+
+            if service_provider.company_id != company.id:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider does not belong to your company."
+                })
+
+        return attrs

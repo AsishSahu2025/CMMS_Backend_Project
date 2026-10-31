@@ -26,6 +26,7 @@ from .serializers import (
     MaintenanceTicketUpdateSerializer,
     MaintenanceTicketAttachmentSerializer,
     ServiceProviderSerializer,
+    TicketVisitCheckOutSerializer,
     TicketVisitSerializer,
     TicketSparePartSerializer,
     AssignEngineerSerializer,
@@ -313,7 +314,6 @@ class MaintenanceTicketDetailAPIView(APIView):
 # Assign engineer
 # =========================================================
 
-
 class AssignEngineerAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -326,14 +326,31 @@ class AssignEngineerAPIView(APIView):
 
         serializer = AssignEngineerSerializer(
             data=request.data,
-            context={
-                "company": ticket.company,
-                "request": request,
-            },
+            context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
-
         data = serializer.validated_data
+
+        force = data.get("force") or str(
+            request.query_params.get("force", "")
+        ).lower() in ("1", "true", "yes")
+
+        if ticket.assigned_engineer_id and not force:
+            return Response(
+                {
+                    "success": False,
+                    "message": "This ticket already has an engineer assigned. Send force=true to re-assign.",
+                    "data": {
+                        "assigned_engineer": ticket.assigned_engineer_id,
+                        "assigned_engineer_name": getattr(
+                            ticket.assigned_engineer, "name", None
+                        ),
+                        "engineer_type": ticket.engineer_type,
+                    },
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         engineer = data["assigned_engineer"]
         engineer_type = data["engineer_type"]
         service_provider = data.get("service_provider")
@@ -343,72 +360,9 @@ class AssignEngineerAPIView(APIView):
                 {
                     "success": False,
                     "message": "Selected engineer does not belong to this company.",
-                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        if engineer.engineer_type != engineer_type:
-            return Response(
-                {
-                    "success": False,
-                    "message": "Engineer type does not match the selected engineer.",
-                    "data": None,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if engineer_type == Engineer.EngineerType.IN_HOUSE:
-            if service_provider:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Service provider is not required for an in-house engineer.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if engineer.service_provider_id:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "In-house engineer cannot be linked to a service provider.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
-            if not service_provider:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Service provider is required for a third-party engineer.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if service_provider.company_id != ticket.company_id:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Selected service provider does not belong to this company.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if engineer.service_provider_id != service_provider.id:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Selected service provider does not match the engineer.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         with transaction.atomic():
             ticket.assigned_engineer = engineer
@@ -418,7 +372,6 @@ class AssignEngineerAPIView(APIView):
             ticket.expected_resolution_date = data.get("expected_resolution_date")
             ticket.assignment_remarks = data.get("assignment_remarks") or ""
             ticket.status = MaintenanceTicket.Status.ASSIGNED
-
             ticket.save(
                 update_fields=[
                     "assigned_engineer",
@@ -432,31 +385,53 @@ class AssignEngineerAPIView(APIView):
                 ]
             )
 
+            eng_name = getattr(engineer, "name", None) or str(engineer)
             _log_update(
                 ticket,
                 MaintenanceTicketUpdate.EventType.ASSIGNED,
-                f"Assigned to {engineer.name} ({engineer_type})",
+                f"Assigned to {eng_name} ({engineer_type})",
                 request.user,
                 remarks=data.get("assignment_remarks") or "",
                 status_at_event=MaintenanceTicket.Status.ASSIGNED,
             )
 
-            if data.get("planned_visit_date"):
-                TicketVisit.objects.create(
-                    ticket=ticket,
-                    visited_by=request.user,
-                    visit_status=TicketVisit.VisitStatus.SCHEDULED,
-                    planned_visit_date=data["planned_visit_date"],
-                    visit_location=ticket.site_location,
+            planned = data.get("planned_visit_date")
+            if planned:
+                visit = (
+                    TicketVisit.objects.filter(ticket=ticket)
+                    .exclude(visit_status=TicketVisit.VisitStatus.COMPLETED)
+                    .order_by("-id")
+                    .first()
                 )
+                if visit:
+                    visit.planned_visit_date = planned
+                    visit.visit_location = ticket.site_location
+                    visit.visit_status = TicketVisit.VisitStatus.SCHEDULED
+                    visit.visited_by = request.user
+                    visit.save(
+                        update_fields=[
+                            "planned_visit_date",
+                            "visit_location",
+                            "visit_status",
+                            "visited_by",
+                            "updated_at",
+                        ]
+                    )
+                else:
+                    TicketVisit.objects.create(
+                        ticket=ticket,
+                        visited_by=request.user,
+                        visit_status=TicketVisit.VisitStatus.SCHEDULED,
+                        planned_visit_date=planned,
+                        visit_location=ticket.site_location,
+                    )
 
         return Response(
             {
                 "success": True,
                 "message": "Engineer assigned successfully.",
                 "data": MaintenanceTicketSerializer(
-                    ticket,
-                    context={"request": request},
+                    ticket, context={"request": request}
                 ).data,
             },
             status=status.HTTP_200_OK,
@@ -544,7 +519,9 @@ class TicketVisitCheckOutAPIView(APIView):
             company=request.user,
         )
 
-        visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
+        visit = TicketVisit.objects.filter(
+            ticket=ticket
+        ).order_by("-id").first()
 
         if not visit:
             return Response(
@@ -555,11 +532,34 @@ class TicketVisitCheckOutAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        visit.check_out_at = request.data.get("check_out_at") or timezone.now()
+        if not visit.check_in_at:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Check-in is required before check-out.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if visit.visit_status == TicketVisit.VisitStatus.COMPLETED:
+            return Response(
+                {
+                    "success": False,
+                    "message": "This visit is already completed.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = TicketVisitCheckOutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        data = serializer.validated_data
+
+        visit.check_out_at = data.get("check_out_at") or timezone.now()
         visit.visit_status = TicketVisit.VisitStatus.COMPLETED
 
-        if request.data.get("remarks"):
-            visit.remarks = request.data.get("remarks")
+        if "remarks" in data:
+            visit.remarks = data["remarks"]
 
         visit.save()
 

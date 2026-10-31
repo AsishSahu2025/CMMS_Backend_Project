@@ -137,10 +137,8 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
-        user = obj.assigned_engineer
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
-        )
+        eng = obj.assigned_engineer
+        return getattr(eng, "name", None) or str(eng)
 
 
 # =========================================================
@@ -356,11 +354,9 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
-        user = obj.assigned_engineer
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
-        )
-
+        eng = obj.assigned_engineer
+        return getattr(eng, "name", None) or str(eng)
+    
     def get_reported_by_name(self, obj):
         if not obj.reported_by:
             return None
@@ -566,29 +562,22 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
 # =========================================================
 # Assign Engineer (supports In-house + Third-party)
 # =========================================================
-
-
-
 class AssignEngineerSerializer(serializers.Serializer):
     assigned_engineer = serializers.PrimaryKeyRelatedField(
         queryset=Engineer.objects.filter(is_active=True)
     )
-    engineer_type = serializers.ChoiceField(
-        choices=Engineer.EngineerType.choices
-    )
+    engineer_type = serializers.ChoiceField(choices=Engineer.EngineerType.choices)
     service_provider = serializers.PrimaryKeyRelatedField(
         queryset=ServiceProvider.objects.filter(is_active=True),
         required=False,
         allow_null=True,
     )
-    planned_visit_date = serializers.DateField(
-        required=False,
-        allow_null=True
+    planned_visit_date = serializers.DateField(required=False, allow_null=True)
+    expected_resolution_date = serializers.DateField(required=False, allow_null=True)
+    assignment_remarks = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
     )
-    expected_resolution_date = serializers.DateField(
-        required=False,
-        allow_null=True
-    )
+    force = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         request = self.context["request"]
@@ -597,36 +586,37 @@ class AssignEngineerSerializer(serializers.Serializer):
         service_provider = attrs.get("service_provider")
 
         if engineer.company_id != request.user.id:
-            raise serializers.ValidationError({
-                "assigned_engineer": "Engineer does not belong to your company."
-            })
+            raise serializers.ValidationError(
+                {"assigned_engineer": "Engineer does not belong to your company."}
+            )
 
         if engineer.engineer_type != engineer_type:
-            raise serializers.ValidationError({
-                "engineer_type": "Engineer type does not match the selected engineer."
-            })
+            raise serializers.ValidationError(
+                {"engineer_type": "Engineer type does not match the selected engineer."}
+            )
 
         if engineer_type == Engineer.EngineerType.IN_HOUSE:
             if service_provider:
-                raise serializers.ValidationError({
-                    "service_provider": "Service provider is not required for an in-house engineer."
-                })
-
-            if engineer.service_provider_id:
-                raise serializers.ValidationError({
-                    "assigned_engineer": "In-house engineer cannot be linked to a service provider."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Service provider is not required for an in-house engineer."
+                    }
+                )
+            attrs["service_provider"] = None
 
         if engineer_type == Engineer.EngineerType.THIRD_PARTY:
             if not service_provider:
-                raise serializers.ValidationError({
-                    "service_provider": "Service provider is required for a third-party engineer."
-                })
-
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Service provider is required for a third-party engineer."
+                    }
+                )
             if engineer.service_provider_id != service_provider.id:
-                raise serializers.ValidationError({
-                    "service_provider": "Selected service provider does not match the engineer."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Selected service provider does not match the engineer."
+                    }
+                )
 
         return attrs
 
@@ -645,6 +635,14 @@ class TicketVisitCheckInSerializer(serializers.Serializer):
     longitude = serializers.DecimalField(
         max_digits=10, decimal_places=7, required=False, allow_null=True
     )
+    remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+# =========================================================
+# Visit Check-Out
+# =========================================================
+class TicketVisitCheckOutSerializer(serializers.Serializer):
+    check_out_at = serializers.DateTimeField(required=False, allow_null=True)
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 

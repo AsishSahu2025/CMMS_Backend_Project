@@ -6,7 +6,6 @@ class Company(models.Model):
     phone = models.CharField(max_length=10, unique=True)
     password = models.CharField(max_length=128)
     reset_otp = models.CharField(max_length=6, blank=True, null=True)
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

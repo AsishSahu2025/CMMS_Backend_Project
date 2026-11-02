@@ -405,16 +405,15 @@ class ComponentStockMovement(models.Model):
                 )
 
         elif self.movement_type == self.MovementType.STOCK_IN:
-            if not self.to_warehouse_id:
-                raise ValidationError(
-                    {"to_warehouse": "Destination warehouse is required for stock in."}
-                )
-            if self.from_warehouse_id:
-                raise ValidationError(
-                    {
-                        "from_warehouse": "Source warehouse should not be provided for stock in."
-                    }
-                )
+            if not self.to_warehouse:
+                raise ValidationError({
+                    "to_warehouse": "Destination warehouse is required."
+                })
+
+            if self.supplier and self.from_warehouse:
+                raise ValidationError({
+                    "from_warehouse": "Source warehouse cannot be provided when supplier is selected."
+                })
 
         elif self.movement_type == self.MovementType.STOCK_OUT:
             if not self.from_warehouse_id:

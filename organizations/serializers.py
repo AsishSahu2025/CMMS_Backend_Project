@@ -70,12 +70,19 @@ class CompanySerializer(serializers.ModelSerializer):
 
         return value
 
+
 class EngineerSerializer(serializers.ModelSerializer):
 
     service_provider = serializers.PrimaryKeyRelatedField(
         queryset=ServiceProvider.objects.filter(is_active=True),
         required=False,
         allow_null=True,
+    )
+
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=True,
     )
 
     class Meta:
@@ -85,6 +92,7 @@ class EngineerSerializer(serializers.ModelSerializer):
             "name",
             "phone",
             "email",
+            "password",
             "engineer_type",
             "service_provider",
             "is_active",
@@ -92,34 +100,79 @@ class EngineerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at"]
 
+    def validate_phone(self, value):
+        company = self.context["company"]
+
+        qs = Engineer.objects.filter(
+            company=company,
+            phone=value,
+        )
+
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        if qs.exists():
+            raise serializers.ValidationError(
+                "An engineer with this phone number already exists."
+            )
+
+        return value
+
+    def validate_email(self, value):
+        if not value:
+            return value
+
+        company = self.context["company"]
+
+        qs = Engineer.objects.filter(
+            company=company,
+            email__iexact=value,
+        )
+
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        if qs.exists():
+            raise serializers.ValidationError(
+                "An engineer with this email already exists."
+            )
+
+        return value
+
     def validate(self, attrs):
         company = self.context["company"]
 
         engineer_type = attrs.get(
             "engineer_type",
-            getattr(self.instance, "engineer_type", None)
+            getattr(self.instance, "engineer_type", None),
         )
 
         service_provider = attrs.get(
             "service_provider",
-            getattr(self.instance, "service_provider", None)
+            getattr(self.instance, "service_provider", None),
         )
 
         if engineer_type == Engineer.EngineerType.IN_HOUSE:
             if service_provider:
-                raise serializers.ValidationError({
-                    "service_provider": "Service provider is not allowed for an in-house engineer."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Service provider is not allowed for an in-house engineer."
+                    }
+                )
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
             if not service_provider:
-                raise serializers.ValidationError({
-                    "service_provider": "Service provider is required for a third-party engineer."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Service provider is required for a third-party engineer."
+                    }
+                )
 
             if service_provider.company_id != company.id:
-                raise serializers.ValidationError({
-                    "service_provider": "Service provider does not belong to your company."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "service_provider": "Service provider does not belong to your company."
+                    }
+                )
 
         return attrs

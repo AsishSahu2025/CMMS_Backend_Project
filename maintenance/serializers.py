@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-
+from components.models import ComponentSerial
+from raw_materials.models import RawMaterialUnit
 from organizations.models import Engineer
 
 from .models import (
@@ -60,13 +61,27 @@ class ServiceProviderCreateSerializer(serializers.ModelSerializer):
 # =========================================================
 class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     assigned_engineer_name = serializers.SerializerMethodField()
+
+    raised_date = serializers.DateTimeField(
+        source="reported_at",
+        read_only=True
+    )
+
+    engineer_assigned_date = serializers.DateTimeField(
+        source="engineer_assigned_at",
+        read_only=True,
+        allow_null=True
+    )
+
     engineer_type_display = serializers.CharField(
         source="get_engineer_type_display", read_only=True, default=None
     )
     priority_display = serializers.CharField(
         source="get_priority_display", read_only=True
     )
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    status_display = serializers.CharField(
+        source="get_status_display", read_only=True
+    )
     customer_name = serializers.CharField(
         source="company.name", read_only=True, default=None
     )
@@ -117,6 +132,8 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
             "service_provider",
             "service_provider_name",
             "reported_at",
+            "raised_date",
+            "engineer_assigned_date",
             "completed_at",
         ]
 
@@ -137,6 +154,7 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
+
         eng = obj.assigned_engineer
         return getattr(eng, "name", None) or str(eng)
 
@@ -170,8 +188,8 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
             "maintenance_type": {"required": False},
             "component": {"required": False, "allow_null": True},
             "raw_material": {"required": False, "allow_null": True},
-            "serial_number": {"required": False, "allow_null": True},
-            "batch_number": {"required": False, "allow_null": True},
+            "serial_number": {"required": False, "allow_null": True, "allow_blank": True},
+            "batch_number": {"required": False, "allow_null": True, "allow_blank": True},
             "issue_category": {"required": False, "allow_null": True},
             "sla_level": {"required": False, "allow_null": True},
             "contact_person": {"required": False, "allow_null": True},
@@ -182,16 +200,128 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         component = attrs.get("component")
         raw_material = attrs.get("raw_material")
+        serial_number = (attrs.get("serial_number") or "").strip() or None
+        attrs["serial_number"] = serial_number
 
-        if component is not None and raw_material is not None:
-            raise serializers.ValidationError(
-                {"component": "Select either a component or a raw material, not both."}
-            )
+        if component and raw_material:
+            raise serializers.ValidationError({
+                "component": "Select either a component or a raw material, not both."
+            })
 
-        if component is None and raw_material is None:
-            raise serializers.ValidationError(
-                {"component": "Either component or raw material is required."}
-            )
+        if not component and not raw_material:
+            raise serializers.ValidationError({
+                "component": "Either component or raw material is required."
+            })
+
+        company = self.context["request"].user
+
+        if component:
+            if component.company_id != company.id:
+                raise serializers.ValidationError({
+                    "component": "Selected component does not belong to your company."
+                })
+
+            if serial_number:
+                component_serial = ComponentSerial.objects.filter(
+                    company=company,
+                    component=component,
+                    serial_number=serial_number,
+                    is_active=True,
+                ).first()
+
+                if not component_serial:
+                    raise serializers.ValidationError({
+                        "serial_number": (
+                            "Serial does not exist for this component. "
+                            "Use unit serial (e.g. AUTO-0001-000001), not component_code."
+                        )
+                    })
+
+                if component_serial.status != ComponentSerial.Status.ISSUED:
+                    raise serializers.ValidationError({
+                        "serial_number": (
+                            f"Serial must be ISSUED (in field). "
+                            f"Current status: {component_serial.status}."
+                        )
+                    })
+
+                attrs["serial_number"] = component_serial.serial_number
+                attrs["batch_number"] = (
+                    attrs.get("batch_number") or component_serial.batch_number
+                )
+            else:
+                component_serial = (
+                    ComponentSerial.objects.filter(
+                        company=company,
+                        component=component,
+                        status=ComponentSerial.Status.ISSUED,
+                        is_active=True,
+                    )
+                    .order_by("created_at", "id")
+                    .first()
+                )
+
+                if not component_serial:
+                    raise serializers.ValidationError({
+                        "component": (
+                            "No ISSUED serial found for this component. "
+                            "Issue stock (goods issue) first, or pass serial_number."
+                        )
+                    })
+
+                attrs["serial_number"] = component_serial.serial_number
+                attrs["batch_number"] = component_serial.batch_number
+
+        if raw_material:
+            if raw_material.company_id != company.id:
+                raise serializers.ValidationError({
+                    "raw_material": "Selected raw material does not belong to your company."
+                })
+
+            if serial_number:
+                raw_unit = (
+                    RawMaterialUnit.objects.filter(
+                        raw_material=raw_material,
+                        raw_material__company=company,
+                        unit_code=serial_number,
+                    )
+                    .select_related("receipt")
+                    .first()
+                )
+
+                if not raw_unit:
+                    raise serializers.ValidationError({
+                        "serial_number": (
+                            "Unit code does not exist for this raw material."
+                        )
+                    })
+
+                attrs["serial_number"] = raw_unit.unit_code
+                attrs["batch_number"] = (
+                    attrs.get("batch_number")
+                    or (raw_unit.receipt.batch_number if raw_unit.receipt_id else None)
+                )
+            else:
+                raw_unit = (
+                    RawMaterialUnit.objects.filter(
+                        raw_material=raw_material,
+                        raw_material__company=company,
+                        status=RawMaterialUnit.Status.AVAILABLE,
+                    )
+                    .select_related("receipt")
+                    .order_by("created_at", "id")
+                    .first()
+                )
+
+                if not raw_unit:
+                    raise serializers.ValidationError({
+                        "raw_material": "No available unit found for this raw material."
+                    })
+
+                attrs["serial_number"] = raw_unit.unit_code
+                attrs["batch_number"] = (
+                    raw_unit.receipt.batch_number if raw_unit.receipt_id else None
+                )
 
         return attrs
 
@@ -200,7 +330,8 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
 # Ticket Detail / Update
 # =========================================================
 class MaintenanceTicketSerializer(serializers.ModelSerializer):
-    assigned_engineer_name = serializers.SerializerMethodField()
+    assigned_engineer_details = serializers.SerializerMethodField()
+    service_provider_details = serializers.SerializerMethodField()
     reported_by_name = serializers.SerializerMethodField()
     customer_name = serializers.CharField(
         source="company.name", read_only=True, default=None
@@ -211,9 +342,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     resolution_type_display = serializers.CharField(
         source="get_resolution_type_display", read_only=True, default=None
-    )
-    engineer_type_display = serializers.CharField(
-        source="get_engineer_type_display", read_only=True, default=None
     )
     component_name = serializers.CharField(
         source="component.component_name", read_only=True, default=None
@@ -229,21 +357,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
     )
     maintenance_type_display = serializers.CharField(
         source="get_maintenance_type_display", read_only=True, default=None
-    )
-    service_provider_name = serializers.CharField(
-        source="service_provider.name", read_only=True, default=None
-    )
-    service_provider_phone = serializers.CharField(
-        source="service_provider.phone", read_only=True, default=None
-    )
-    service_provider_email = serializers.CharField(
-        source="service_provider.email", read_only=True, default=None
-    )
-    service_provider_address = serializers.CharField(
-        source="service_provider.address", read_only=True, default=None
-    )
-    service_provider_contact_person = serializers.CharField(
-        source="service_provider.contact_person", read_only=True, default=None
     )
 
     class Meta:
@@ -275,16 +388,8 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "description",
             "work_performed",
             "remarks",
-            "assigned_engineer",
-            "assigned_engineer_name",
-            "engineer_type",
-            "engineer_type_display",
-            "service_provider",
-            "service_provider_name",
-            "service_provider_phone",
-            "service_provider_email",
-            "service_provider_address",
-            "service_provider_contact_person",
+            "assigned_engineer_details",
+            "service_provider_details",
             "planned_visit_date",
             "expected_resolution_date",
             "assignment_remarks",
@@ -304,9 +409,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "company",
             "reported_by",
             "status",
-            "assigned_engineer",
-            "engineer_type",
-            "service_provider",
             "planned_visit_date",
             "expected_resolution_date",
             "assignment_remarks",
@@ -351,19 +453,55 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
 
         return attrs
 
-    def get_assigned_engineer_name(self, obj):
-        if not obj.assigned_engineer:
-            return None
+    def get_assigned_engineer_details(self, obj):
         eng = obj.assigned_engineer
-        return getattr(eng, "name", None) or str(eng)
-    
+        if not eng:
+            return None
+        return {
+            "id": eng.id,
+            "name": getattr(eng, "name", None),
+            "email": getattr(eng, "email", None),
+            "phone": getattr(eng, "phone", None) or getattr(eng, "mobile", None),
+            "engineer_type": getattr(eng, "engineer_type", None),
+            "engineer_type_display": (
+                eng.get_engineer_type_display()
+                if hasattr(eng, "get_engineer_type_display")
+                else None
+            ),
+            "is_active": getattr(eng, "is_active", None),
+        }
+
+    def get_service_provider_details(self, obj):
+        sp = obj.service_provider
+        if not sp:
+            return None
+        return {
+            "id": sp.id,
+            "name": getattr(sp, "name", None),
+            "contact_person": getattr(sp, "contact_person", None),
+            "phone": getattr(sp, "phone", None),
+            "email": getattr(sp, "email", None),
+            "address": getattr(sp, "address", None),
+            "is_active": getattr(sp, "is_active", None),
+        }
+
     def get_reported_by_name(self, obj):
         if not obj.reported_by:
             return None
         user = obj.reported_by
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
-        )
+        full_name = ""
+        if hasattr(user, "get_full_name"):
+            full_name = (user.get_full_name() or "").strip()
+        if full_name:
+            return full_name
+        first = getattr(user, "first_name", "") or ""
+        last = getattr(user, "last_name", "") or ""
+        name = f"{first} {last}".strip()
+        if name:
+            return name
+        if getattr(user, "name", None):
+            return user.name
+        return getattr(user, "email", str(user))
 
 
 # =========================================================
@@ -402,9 +540,19 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
         if not obj.performed_by:
             return None
         user = obj.performed_by
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
-        )
+        full_name = ""
+        if hasattr(user, "get_full_name"):
+            full_name = (user.get_full_name() or "").strip()
+        if full_name:
+            return full_name
+        first = getattr(user, "first_name", "") or ""
+        last = getattr(user, "last_name", "") or ""
+        name = f"{first} {last}".strip()
+        if name:
+            return name
+        if getattr(user, "name", None):
+            return user.name
+        return getattr(user, "email", str(user))
 
     def get_status_at_event_display(self, obj):
         if not obj.status_at_event:

@@ -1,5 +1,7 @@
 import random
-from django.contrib.auth.hashers import check_password
+import secrets
+import string
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -13,10 +15,17 @@ from django.conf import settings
 from rest_framework.permissions import IsAuthenticated
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from rest_framework.permissions import AllowAny
+
 
 # ==========================================================
-#                           JWT TOKEN
+#                           HELPERS
 # ==========================================================
+
+
+def generate_plain_password(length=10):
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def get_tokens_for_company(company):
@@ -24,12 +33,43 @@ def get_tokens_for_company(company):
         raise AuthenticationFailed("Company not found.")
 
     refresh = RefreshToken()
+    refresh["user_type"] = "company"
     refresh["company_id"] = company.pk
 
     return {
         "refresh": str(refresh),
         "access": str(refresh.access_token),
     }
+
+
+def get_tokens_for_engineer(engineer):
+    if not engineer:
+        raise AuthenticationFailed("Engineer not found.")
+
+    refresh = RefreshToken()
+    refresh["user_type"] = "engineer"
+    refresh["engineer_id"] = engineer.pk
+    refresh["company_id"] = engineer.company_id
+
+    return {
+        "refresh": str(refresh),
+        "access": str(refresh.access_token),
+    }
+
+
+def generate_engineer_password(name, phone):
+    name_part = "".join((name or "").split())
+    phone_digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    phone_part = phone_digits[:4] if len(phone_digits) >= 4 else phone_digits
+
+    if not name_part and not phone_part:
+        import secrets
+        import string
+
+        alphabet = string.ascii_letters + string.digits
+        return "".join(secrets.choice(alphabet) for _ in range(10))
+
+    return f"{name_part}{phone_part}"
 
 
 # ==========================================================
@@ -40,11 +80,8 @@ def get_tokens_for_company(company):
 class CompanyRegisterView(APIView):
 
     def post(self, request):
-
         serializer = CompanySerializer(data=request.data)
-
         serializer.is_valid(raise_exception=True)
-
         serializer.save()
 
         return Response(
@@ -58,14 +95,13 @@ class CompanyRegisterView(APIView):
 
 
 # ==========================================================
-#                           LOGIN
+#                       COMPANY LOGIN
 # ==========================================================
 
 
 class CompanyLoginView(APIView):
 
     def post(self, request):
-
         phone = request.data.get("phone")
         email = request.data.get("email")
         password = request.data.get("password")
@@ -111,19 +147,244 @@ class CompanyLoginView(APIView):
             )
 
         token = get_tokens_for_company(company)
-
         company_serializer = CompanySerializer(company)
 
         return Response(
             {
                 "success": True,
                 "message": "Login successful.",
+                "user_type": "company",
                 "token": token,
                 "company": company_serializer.data,
             },
             status=status.HTTP_200_OK,
         )
 
+
+# ==========================================================
+#                       ENGINEER LOGIN
+# ==========================================================
+
+class EngineerLoginView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        phone = request.data.get("phone")
+        email = request.data.get("email")
+        password = request.data.get("password")
+
+        if not phone and not email:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Provide either phone or email.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if phone and email:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Provide either phone or email, not both.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not password:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Password is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        qs = Engineer.objects.filter(is_active=True).select_related("company")
+
+        if email:
+            email = email.strip().lower()
+            engineer = qs.filter(email__iexact=email).order_by("-id").first()
+        else:
+            phone = phone.strip()
+            engineer = qs.filter(phone=phone).order_by("-id").first()
+
+        if not engineer:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Engineer not found.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not engineer.password or engineer.password != password:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid password.",
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        token = get_tokens_for_engineer(engineer)
+
+        return Response(
+            {
+                "success": True,
+                "message": "Engineer login successful.",
+                "user_type": "engineer",
+                "token": token,
+                "engineer": {
+                    "id": engineer.id,
+                    "name": engineer.name,
+                    "email": engineer.email,
+                    "phone": engineer.phone,
+                    "engineer_type": engineer.engineer_type,
+                    "company_id": engineer.company_id,
+                    "company_name": engineer.company.company_name,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+# ==========================================================
+#                      ENGINEER LOGOUT
+# =========================================================
+class EngineerLogoutView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        refresh_token = request.data.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Refresh token is required.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            token = RefreshToken(refresh_token)
+
+            if token.get("user_type") != "engineer":
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid engineer refresh token.",
+                        "data": None,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            token.blacklist()
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Engineer logout successful.",
+                    "data": None,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except TokenError:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid or expired refresh token.",
+                    "data": None,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+# =============================================================
+#                       ENGINEER REFRESH TOKEN
+# =============================================================
+class EngineerRefreshTokenView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        refresh_token = request.data.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Refresh token is required.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            refresh = RefreshToken(refresh_token)
+
+            if refresh.get("user_type") != "engineer":
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid engineer refresh token.",
+                        "data": None,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            engineer_id = refresh.get("engineer_id")
+            company_id = refresh.get("company_id")
+
+            if not engineer_id or not company_id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid refresh token payload.",
+                        "data": None,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            engineer = Engineer.objects.filter(
+                id=engineer_id,
+                company_id=company_id,
+                is_active=True,
+            ).first()
+
+            if not engineer:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Engineer not found or inactive.",
+                        "data": None,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            return Response(
+                {
+                    "success": True,
+                    "message": "Engineer access token refreshed successfully.",
+                    "data": {
+                        "access": str(refresh.access_token),
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except TokenError:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid or expired refresh token.",
+                    "data": None,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
 
 # ===============================================================
 #                       REFRESH ACCESS TOKEN
@@ -133,7 +394,6 @@ class CompanyLoginView(APIView):
 class CompanyRefreshTokenView(APIView):
 
     def post(self, request):
-
         refresh_token = request.data.get("refresh")
 
         if not refresh_token:
@@ -147,7 +407,6 @@ class CompanyRefreshTokenView(APIView):
 
         try:
             refresh = RefreshToken(refresh_token)
-
             company_id = refresh.get("company_id")
 
             if not company_id:
@@ -160,7 +419,6 @@ class CompanyRefreshTokenView(APIView):
                 )
 
             company = Company.objects.filter(id=company_id).first()
-
             if not company:
                 return Response(
                     {
@@ -170,13 +428,11 @@ class CompanyRefreshTokenView(APIView):
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
-            access_token = refresh.access_token
-
             return Response(
                 {
                     "success": True,
                     "message": "Access token refreshed successfully.",
-                    "access": str(access_token),
+                    "access": str(refresh.access_token),
                 },
                 status=status.HTTP_200_OK,
             )
@@ -197,13 +453,10 @@ class CompanyRefreshTokenView(APIView):
 
 
 class CompanyProfileView(APIView):
-
     authentication_classes = [CustomJWTAuthentication]
 
     def get(self, request):
-
         serializer = CompanySerializer(request.user)
-
         return Response(
             {
                 "success": True,
@@ -216,6 +469,8 @@ class CompanyProfileView(APIView):
 # ===============================================================
 #                           COMPANY LOGOUT
 # ===============================================================
+
+
 class CompanyLogoutView(APIView):
     authentication_classes = [CustomJWTAuthentication]
 
@@ -224,12 +479,10 @@ class CompanyLogoutView(APIView):
             refresh_token = request.data["refresh"]
             token = RefreshToken(refresh_token)
             token.blacklist()
-
             return Response(
                 {"success": True, "message": "Logout successful."},
                 status=status.HTTP_200_OK,
             )
-
         except Exception:
             return Response(
                 {"success": False, "message": "Invalid refresh token."},
@@ -245,7 +498,6 @@ class CompanyLogoutView(APIView):
 class ForgotPasswordView(APIView):
 
     def post(self, request):
-
         email = request.data.get("email")
 
         if not email:
@@ -255,7 +507,6 @@ class ForgotPasswordView(APIView):
             )
 
         company = Company.objects.filter(email=email).first()
-
         if not company:
             return Response(
                 {"success": False, "message": "Company not found."},
@@ -263,7 +514,6 @@ class ForgotPasswordView(APIView):
             )
 
         otp = str(random.randint(100000, 999999))
-
         company.reset_otp = otp
         company.save()
 
@@ -288,7 +538,6 @@ class ForgotPasswordView(APIView):
 class ResetPasswordView(APIView):
 
     def post(self, request):
-
         email = request.data.get("email")
         otp = request.data.get("otp")
         new_password = request.data.get("new_password")
@@ -296,34 +545,24 @@ class ResetPasswordView(APIView):
 
         if not email:
             return Response(
-                {
-                    "success": False,
-                    "message": "Email is required.",
-                },
+                {"success": False, "message": "Email is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if not otp:
             return Response(
-                {
-                    "success": False,
-                    "message": "OTP is required.",
-                },
+                {"success": False, "message": "OTP is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if not new_password:
             return Response(
                 {"success": False, "message": "New Password is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if not confirm_password:
             return Response(
                 {"success": False, "message": "Confirm password is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if new_password != confirm_password:
             return Response(
                 {"success": False, "message": "Passwords do not match"},
@@ -331,13 +570,11 @@ class ResetPasswordView(APIView):
             )
 
         company = Company.objects.filter(email=email).first()
-
         if not company:
             return Response(
                 {"success": False, "message": "Company not found"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         if company.reset_otp != otp:
             return Response(
                 {"success": False, "message": "Invalid OTP."},
@@ -345,15 +582,18 @@ class ResetPasswordView(APIView):
             )
 
         company.password = new_password
-
         company.reset_otp = None
-
         company.save()
 
         return Response(
             {"success": True, "message": "Password reset successfully."},
             status=status.HTTP_200_OK,
         )
+
+
+# ==========================================================
+#                       ENGINEER CRUD
+# ==========================================================
 
 
 class EngineerListCreateAPIView(APIView):
@@ -416,13 +656,20 @@ class EngineerListCreateAPIView(APIView):
         )
 
     def post(self, request):
-        serializer = EngineerSerializer(
-            data=request.data,
-            context={"company": request.user},
+        data = (
+            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
         )
 
-        serializer.is_valid(raise_exception=True)
+        name = data.get("name") or ""
+        phone = data.get("phone") or ""
+        plain_password = generate_engineer_password(name, phone)
+        data["password"] = plain_password
 
+        serializer = EngineerSerializer(
+            data=data,
+            context={"company": request.user},
+        )
+        serializer.is_valid(raise_exception=True)
         engineer = serializer.save(company=request.user)
 
         return Response(
@@ -433,6 +680,7 @@ class EngineerListCreateAPIView(APIView):
                     engineer,
                     context={"company": request.user},
                 ).data,
+                "generated_password": plain_password,
             },
             status=status.HTTP_201_CREATED,
         )

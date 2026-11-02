@@ -7,7 +7,10 @@ from .views import (
     CompanyProfileView,
     CompanyLogoutView,
     EngineerDetailAPIView,
-    EngineerListCreateAPIView
+    EngineerListCreateAPIView,
+    EngineerLoginView,
+    EngineerLogoutView,
+    EngineerRefreshTokenView
 )
 
 urlpatterns = [
@@ -18,4 +21,7 @@ urlpatterns = [
     path("refresh/", CompanyRefreshTokenView.as_view(), name="company-refresh-token",),
     path("engineers/",EngineerListCreateAPIView.as_view(),name="engineer-list-create",),
     path("engineers/<int:pk>/",EngineerDetailAPIView.as_view(),name="engineer-detail",),
+    path("engineer/login/", EngineerLoginView.as_view(), name="engineer-login"),
+    path("engineer/logout/", EngineerLogoutView.as_view(), name="engineer-logout"),
+    path("engineer/refresh/", EngineerRefreshTokenView.as_view(), name="engineer-refresh-token"),
 ]

@@ -1884,12 +1884,9 @@ class ComponentWarehouseStockDeleteAPIView(BaseAPIView):
 # COMPONENT STOCK IN
 # ONE WAREHOUSE
 # ===============================================================
-
-
 class ComponentStockInAPIView(BaseAPIView):
 
     def get(self, request):
-
         component_id = request.query_params.get("component")
         warehouse_id = request.query_params.get("warehouse")
         search = request.query_params.get("search")
@@ -1901,19 +1898,18 @@ class ComponentStockInAPIView(BaseAPIView):
             )
             .select_related(
                 "component",
+                "from_warehouse",
                 "to_warehouse",
                 "supplier",
             )
-            .prefetch_related("serials")  # ← important
+            .prefetch_related("serials")
             .order_by("-transaction_date", "-id")
         )
 
         if component_id:
             movements = movements.filter(component_id=component_id)
-
         if warehouse_id:
             movements = movements.filter(to_warehouse_id=warehouse_id)
-
         if search:
             movements = movements.filter(
                 Q(component__component_name__icontains=search)
@@ -1925,59 +1921,62 @@ class ComponentStockInAPIView(BaseAPIView):
             ).distinct()
 
         data = []
-
         for movement in movements:
-
             stock = ComponentWarehouseStock.objects.filter(
                 component=movement.component,
                 warehouse=movement.to_warehouse,
             ).first()
 
-            serials = [
-                {
-                    "id": serial.id,
-                    "serial_number": serial.serial_number,
-                    "status": serial.status,
-                    "batch_number": serial.batch_number,
-                    "received_date": serial.received_date,
-                }
-                for serial in movement.serials.filter(is_active=True)
-            ]
+            serials = movement.serials.filter(is_active=True).order_by("serial_number")
+            if not serials.exists():
+                continue
 
-            data.append(
-                {
-                    "movement_id": movement.id,
-                    "transaction_no": movement.transaction_no,
-                    "component": movement.component.id,
-                    "component_name": movement.component.component_name,
-                    "component_code": movement.component.component_code,
-                    "warehouse": (
-                        movement.to_warehouse.id if movement.to_warehouse else None
-                    ),
-                    "warehouse_name": (
-                        movement.to_warehouse.name if movement.to_warehouse else None
-                    ),
-                    "supplier": movement.supplier.id if movement.supplier else None,
-                    "supplier_name": (
-                        movement.supplier.name if movement.supplier else None
-                    ),
-                    "invoice_number": movement.invoice_number,
-                    "quantity_received": movement.quantity,
-                    "unit_of_measure": stock.unit_of_measure if stock else None,
-                    "current_quantity": stock.quantity if stock else 0,
-                    "available_quantity": stock.available_quantity if stock else 0,
-                    "batch_number": movement.batch_number,
-                    "transaction_date": movement.transaction_date,
-                    "remarks": movement.remarks,
-                    "serials": serials,
-                    "serial_count": len(serials),
-                }
-            )
+            for s in serials:
+                data.append(
+                    {
+                        "id": s.id,
+                        "serial_number": s.serial_number,
+                        "status": s.status,
+                        "batch_number": s.batch_number or movement.batch_number,
+                        "received_date": s.received_date,
+                        "movement_id": movement.id,
+                        "transaction_no": movement.transaction_no,
+                        "component": movement.component_id,
+                        "component_name": movement.component.component_name,
+                        "warehouse": movement.to_warehouse_id,
+                        "warehouse_name": (
+                            movement.to_warehouse.name
+                            if movement.to_warehouse
+                            else None
+                        ),
+                        "source_warehouse": movement.from_warehouse_id,
+                        "source_warehouse_name": (
+                            movement.from_warehouse.name
+                            if movement.from_warehouse
+                            else None
+                        ),
+                        "destination_warehouse": movement.to_warehouse_id,
+                        "destination_warehouse_name": (
+                            movement.to_warehouse.name
+                            if movement.to_warehouse
+                            else None
+                        ),
+                        "supplier": movement.supplier_id,
+                        "supplier_name": (
+                            movement.supplier.name if movement.supplier else None
+                        ),
+                        "invoice_number": movement.invoice_number,
+                        "quantity_received": movement.quantity,
+                        "unit_of_measure": stock.unit_of_measure if stock else None,
+                        "transaction_date": movement.transaction_date,
+                        "remarks": movement.remarks,
+                    }
+                )
 
         return Response(
             {
                 "success": True,
-                "message": "Component stock-in records fetched successfully.",
+                "message": "Component stock-in serials fetched successfully.",
                 "count": len(data),
                 "data": data,
             },
@@ -1989,8 +1988,6 @@ class ComponentStockInAPIView(BaseAPIView):
 # COMPONENT STOCK OUT
 # ONE WAREHOUSE
 # ===============================================================
-
-
 class ComponentStockOutAPIView(BaseAPIView):
 
     def get(self, request):
@@ -2003,74 +2000,86 @@ class ComponentStockOutAPIView(BaseAPIView):
                 company=request.user,
                 movement_type=ComponentStockMovement.MovementType.STOCK_OUT,
             )
-            .select_related("component", "from_warehouse")
+            .select_related(
+                "component",
+                "from_warehouse",
+                "to_warehouse",
+            )
             .prefetch_related("serials")
             .order_by("-transaction_date", "-id")
         )
 
         if component_id:
             movements = movements.filter(component_id=component_id)
+
         if warehouse_id:
             movements = movements.filter(from_warehouse_id=warehouse_id)
+
         if search:
             movements = movements.filter(
                 Q(component__component_name__icontains=search)
                 | Q(component__component_code__icontains=search)
                 | Q(from_warehouse__name__icontains=search)
+                | Q(to_warehouse__name__icontains=search)
                 | Q(batch_number__icontains=search)
                 | Q(transaction_no__icontains=search)
                 | Q(serials__serial_number__icontains=search)
             ).distinct()
 
         data = []
+
         for movement in movements:
+            serials = movement.serials.filter(is_active=True).order_by("serial_number")
+
+            if not serials.exists():
+                continue
+
             stock = ComponentWarehouseStock.objects.filter(
                 component=movement.component,
                 warehouse=movement.from_warehouse,
             ).first()
 
-            serials = [
-                {
-                    "id": s.id,
-                    "serial_number": s.serial_number,
-                    "status": s.status,
-                    "batch_number": s.batch_number,
-                    "received_date": s.received_date,
-                }
-                for s in movement.serials.filter(is_active=True)
-            ]
-
-            data.append(
-                {
-                    "movement_id": movement.id,
-                    "transaction_no": movement.transaction_no,
-                    "component": movement.component.id,
-                    "component_name": movement.component.component_name,
-                    "component_code": movement.component.component_code,
-                    "warehouse": (
-                        movement.from_warehouse.id if movement.from_warehouse else None
-                    ),
-                    "warehouse_name": (
-                        movement.from_warehouse.name
-                        if movement.from_warehouse
-                        else None
-                    ),
-                    "quantity_issued": movement.quantity,
-                    "unit_of_measure": stock.unit_of_measure if stock else None,
-                    "current_quantity": stock.quantity if stock else 0,
-                    "available_quantity": stock.available_quantity if stock else 0,
-                    "batch_number": movement.batch_number,
-                    "transaction_date": movement.transaction_date,
-                    "remarks": movement.remarks,
-                    "serials": serials,
-                    "serial_count": len(serials),
-                }
-            )
+            for s in serials:
+                data.append(
+                    {
+                        "id": s.id,
+                        "serial_number": s.serial_number,
+                        "status": s.status,
+                        "batch_number": s.batch_number or movement.batch_number,
+                        "received_date": s.received_date,
+                        "movement_id": movement.id,
+                        "transaction_no": movement.transaction_no,
+                        "component": movement.component_id,
+                        "component_name": movement.component.component_name,
+                        "warehouse": movement.from_warehouse_id,
+                        "warehouse_name": (
+                            movement.from_warehouse.name
+                            if movement.from_warehouse
+                            else None
+                        ),
+                        "source_warehouse": movement.from_warehouse_id,
+                        "source_warehouse_name": (
+                            movement.from_warehouse.name
+                            if movement.from_warehouse
+                            else None
+                        ),
+                        "destination_warehouse": movement.to_warehouse_id,
+                        "destination_warehouse_name": (
+                            movement.to_warehouse.name
+                            if movement.to_warehouse
+                            else None
+                        ),
+                        "quantity_issued": movement.quantity,
+                        "unit_of_measure": stock.unit_of_measure if stock else None,
+                        "transaction_date": movement.transaction_date,
+                        "remarks": movement.remarks,
+                    }
+                )
 
         return Response(
             {
                 "success": True,
-                "message": "Component stock-out records fetched successfully.",
+                "message": "Component stock-out serials fetched successfully.",
                 "count": len(data),
                 "data": data,
             },

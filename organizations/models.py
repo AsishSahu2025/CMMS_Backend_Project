@@ -38,6 +38,7 @@ class Engineer(models.Model):
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=30, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
+    password = models.CharField(max_length=128)
     engineer_type = models.CharField(max_length=20, choices=EngineerType.choices,)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -47,3 +48,11 @@ class Engineer(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def is_authenticated(self):
+        return True
+
+    @property
+    def is_anonymous(self):
+        return False

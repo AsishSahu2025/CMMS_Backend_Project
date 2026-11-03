@@ -62,16 +62,17 @@ class ServiceProviderCreateSerializer(serializers.ModelSerializer):
 class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     assigned_engineer_name = serializers.SerializerMethodField()
 
-    raised_date = serializers.DateTimeField(
-        source="reported_at",
-        read_only=True
-    )
-
-    engineer_assigned_date = serializers.DateTimeField(
-        source="engineer_assigned_at",
-        read_only=True,
-        allow_null=True
-    )
+    ticket_raised_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    under_review_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    engineer_assigned_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    site_check_in_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    site_check_out_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    diagnosis_started_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    repair_in_progress_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    replace_in_progress_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    work_in_progress_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    resolved_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    cancelled_at = serializers.DateTimeField(read_only=True, allow_null=True)
 
     engineer_type_display = serializers.CharField(
         source="get_engineer_type_display", read_only=True, default=None
@@ -79,9 +80,7 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     priority_display = serializers.CharField(
         source="get_priority_display", read_only=True
     )
-    status_display = serializers.CharField(
-        source="get_status_display", read_only=True
-    )
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
     customer_name = serializers.CharField(
         source="company.name", read_only=True, default=None
     )
@@ -131,14 +130,27 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
             "engineer_type_display",
             "service_provider",
             "service_provider_name",
-            "reported_at",
-            "raised_date",
-            "engineer_assigned_date",
+            "ticket_raised_at",
+            "under_review_at",
+            "engineer_assigned_at",
+            "site_check_in_at",
+            "site_check_out_at",
+            "diagnosis_started_at",
+            "repair_in_progress_at",
+            "replace_in_progress_at",
+            "work_in_progress_at",
+            "resolved_at",
+            "cancelled_at",
             "completed_at",
         ]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+
+        if not data.get("ticket_raised_at"):
+            data["ticket_raised_at"] = (
+                instance.reported_at.isoformat() if instance.reported_at else None
+            )
 
         if instance.component_id:
             data.pop("raw_material", None)
@@ -154,7 +166,6 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     def get_assigned_engineer_name(self, obj):
         if not obj.assigned_engineer:
             return None
-
         eng = obj.assigned_engineer
         return getattr(eng, "name", None) or str(eng)
 
@@ -188,8 +199,16 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
             "maintenance_type": {"required": False},
             "component": {"required": False, "allow_null": True},
             "raw_material": {"required": False, "allow_null": True},
-            "serial_number": {"required": False, "allow_null": True, "allow_blank": True},
-            "batch_number": {"required": False, "allow_null": True, "allow_blank": True},
+            "serial_number": {
+                "required": False,
+                "allow_null": True,
+                "allow_blank": True,
+            },
+            "batch_number": {
+                "required": False,
+                "allow_null": True,
+                "allow_blank": True,
+            },
             "issue_category": {"required": False, "allow_null": True},
             "sla_level": {"required": False, "allow_null": True},
             "contact_person": {"required": False, "allow_null": True},
@@ -204,22 +223,22 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
         attrs["serial_number"] = serial_number
 
         if component and raw_material:
-            raise serializers.ValidationError({
-                "component": "Select either a component or a raw material, not both."
-            })
+            raise serializers.ValidationError(
+                {"component": "Select either a component or a raw material, not both."}
+            )
 
         if not component and not raw_material:
-            raise serializers.ValidationError({
-                "component": "Either component or raw material is required."
-            })
+            raise serializers.ValidationError(
+                {"component": "Either component or raw material is required."}
+            )
 
         company = self.context["request"].user
 
         if component:
             if component.company_id != company.id:
-                raise serializers.ValidationError({
-                    "component": "Selected component does not belong to your company."
-                })
+                raise serializers.ValidationError(
+                    {"component": "Selected component does not belong to your company."}
+                )
 
             if serial_number:
                 component_serial = ComponentSerial.objects.filter(
@@ -230,20 +249,24 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
                 ).first()
 
                 if not component_serial:
-                    raise serializers.ValidationError({
-                        "serial_number": (
-                            "Serial does not exist for this component. "
-                            "Use unit serial (e.g. AUTO-0001-000001), not component_code."
-                        )
-                    })
+                    raise serializers.ValidationError(
+                        {
+                            "serial_number": (
+                                "Serial does not exist for this component. "
+                                "Use unit serial (e.g. AUTO-0001-000001), not component_code."
+                            )
+                        }
+                    )
 
                 if component_serial.status != ComponentSerial.Status.ISSUED:
-                    raise serializers.ValidationError({
-                        "serial_number": (
-                            f"Serial must be ISSUED (in field). "
-                            f"Current status: {component_serial.status}."
-                        )
-                    })
+                    raise serializers.ValidationError(
+                        {
+                            "serial_number": (
+                                f"Serial must be ISSUED (in field). "
+                                f"Current status: {component_serial.status}."
+                            )
+                        }
+                    )
 
                 attrs["serial_number"] = component_serial.serial_number
                 attrs["batch_number"] = (
@@ -262,21 +285,25 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
                 )
 
                 if not component_serial:
-                    raise serializers.ValidationError({
-                        "component": (
-                            "No ISSUED serial found for this component. "
-                            "Issue stock (goods issue) first, or pass serial_number."
-                        )
-                    })
+                    raise serializers.ValidationError(
+                        {
+                            "component": (
+                                "No ISSUED serial found for this component. "
+                                "Issue stock (goods issue) first, or pass serial_number."
+                            )
+                        }
+                    )
 
                 attrs["serial_number"] = component_serial.serial_number
                 attrs["batch_number"] = component_serial.batch_number
 
         if raw_material:
             if raw_material.company_id != company.id:
-                raise serializers.ValidationError({
-                    "raw_material": "Selected raw material does not belong to your company."
-                })
+                raise serializers.ValidationError(
+                    {
+                        "raw_material": "Selected raw material does not belong to your company."
+                    }
+                )
 
             if serial_number:
                 raw_unit = (
@@ -290,16 +317,17 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
                 )
 
                 if not raw_unit:
-                    raise serializers.ValidationError({
-                        "serial_number": (
-                            "Unit code does not exist for this raw material."
-                        )
-                    })
+                    raise serializers.ValidationError(
+                        {
+                            "serial_number": (
+                                "Unit code does not exist for this raw material."
+                            )
+                        }
+                    )
 
                 attrs["serial_number"] = raw_unit.unit_code
-                attrs["batch_number"] = (
-                    attrs.get("batch_number")
-                    or (raw_unit.receipt.batch_number if raw_unit.receipt_id else None)
+                attrs["batch_number"] = attrs.get("batch_number") or (
+                    raw_unit.receipt.batch_number if raw_unit.receipt_id else None
                 )
             else:
                 raw_unit = (
@@ -314,9 +342,11 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
                 )
 
                 if not raw_unit:
-                    raise serializers.ValidationError({
-                        "raw_material": "No available unit found for this raw material."
-                    })
+                    raise serializers.ValidationError(
+                        {
+                            "raw_material": "No available unit found for this raw material."
+                        }
+                    )
 
                 attrs["serial_number"] = raw_unit.unit_code
                 attrs["batch_number"] = (
@@ -330,66 +360,27 @@ class MaintenanceTicketCreateSerializer(serializers.ModelSerializer):
 # Ticket Detail / Update
 # =========================================================
 class MaintenanceTicketSerializer(serializers.ModelSerializer):
-    assigned_engineer_details = serializers.SerializerMethodField()
-    service_provider_details = serializers.SerializerMethodField()
-    reported_by_name = serializers.SerializerMethodField()
-    customer_name = serializers.CharField(
-        source="company.name", read_only=True, default=None
-    )
-    priority_display = serializers.CharField(
-        source="get_priority_display", read_only=True
-    )
-    status_display = serializers.CharField(source="get_status_display", read_only=True)
-    resolution_type_display = serializers.CharField(
-        source="get_resolution_type_display", read_only=True, default=None
-    )
-    component_name = serializers.CharField(
-        source="component.component_name", read_only=True, default=None
-    )
-    component_code = serializers.CharField(
-        source="component.component_code", read_only=True, default=None
-    )
-    raw_material_name = serializers.CharField(
-        source="raw_material.name", read_only=True, default=None
-    )
-    raw_material_code = serializers.CharField(
-        source="raw_material.code", read_only=True, default=None
-    )
-    maintenance_type_display = serializers.CharField(
-        source="get_maintenance_type_display", read_only=True, default=None
-    )
-
     class Meta:
         model = MaintenanceTicket
         fields = [
             "id",
             "ticket_number",
             "maintenance_type",
-            "maintenance_type_display",
-            "company",
-            "customer_name",
             "site_location",
             "component",
-            "component_name",
-            "component_code",
             "raw_material",
-            "raw_material_name",
-            "raw_material_code",
             "serial_number",
             "batch_number",
             "issue_category",
             "priority",
-            "priority_display",
             "status",
-            "status_display",
             "resolution_type",
-            "resolution_type_display",
             "sla_level",
             "description",
             "work_performed",
             "remarks",
-            "assigned_engineer_details",
-            "service_provider_details",
+            "assigned_engineer",
+            "service_provider",
             "planned_visit_date",
             "expected_resolution_date",
             "assignment_remarks",
@@ -397,8 +388,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "contact_no",
             "contact_email",
             "reported_by",
-            "reported_by_name",
-            "reported_at",
             "completed_at",
             "created_at",
             "updated_at",
@@ -406,7 +395,6 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "ticket_number",
-            "company",
             "reported_by",
             "status",
             "planned_visit_date",
@@ -419,39 +407,96 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
+    def _event_dates(self, obj):
+        if not hasattr(obj, "_cached_event_dates"):
+            event_map = {
+                "TICKET_RAISED": "ticket_raised_at",
+                "UNDER_REVIEW": "under_review_at",
+                "ASSIGNED": "engineer_assigned_at",
+                "SITE_CHECK_IN": "site_check_in_at",
+                "ONSITE_VISIT": "site_check_out_at",
+                "DIAGNOSIS_STARTED": "diagnosis_started_at",
+                "REPAIR_IN_PROGRESS": "repair_in_progress_at",
+                "REPLACE_IN_PROGRESS": "replace_in_progress_at",
+                "WORK_IN_PROGRESS": "work_in_progress_at",
+                "RESOLVED": "resolved_at",
+                "CANCELLED": "cancelled_at",
+            }
+            dates = {v: None for v in event_map.values()}
+            for upd in obj.updates.all().order_by("event_at", "id"):
+                key = event_map.get(upd.event_type)
+                if key and dates[key] is None:
+                    dates[key] = upd.event_at
+            if dates["ticket_raised_at"] is None:
+                dates["ticket_raised_at"] = obj.reported_at
+            obj._cached_event_dates = dates
+        return obj._cached_event_dates
 
-        if instance.component_id:
-            data.pop("raw_material", None)
-            data.pop("raw_material_name", None)
-            data.pop("raw_material_code", None)
-        elif instance.raw_material_id:
-            data.pop("component", None)
-            data.pop("component_name", None)
-            data.pop("component_code", None)
+    def _build_timeline(self, obj):
+        result = []
+        status_labels = dict(MaintenanceTicket.Status.choices)
 
-        return data
+        for upd in obj.updates.all().order_by("event_at", "id"):
+            company = upd.performed_by
+            engineer = upd.performed_by_engineer
 
-    def validate(self, attrs):
-        component = attrs.get(
-            "component", self.instance.component if self.instance else None
-        )
-        raw_material = attrs.get(
-            "raw_material", self.instance.raw_material if self.instance else None
-        )
+            company_data = None
+            engineer_data = None
 
-        if component is not None and raw_material is not None:
-            raise serializers.ValidationError(
-                {"component": "Select either a component or a raw material, not both."}
+            if company:
+                company_name = (
+                    getattr(company, "company_name", None)
+                    or getattr(company, "name", None)
+                    or getattr(company, "email", None)
+                    or str(company)
+                )
+
+                company_data = {
+                    "id": company.id,
+                    "name": company_name,
+                }
+
+            if engineer:
+                engineer_data = {
+                    "id": engineer.id,
+                    "name": engineer.name,
+                }
+
+            if engineer_data:
+                performed_by = {
+                    "id": engineer.id,
+                    "name": engineer.name,
+                    "type": "ENGINEER",
+                }
+            elif company_data:
+                performed_by = {
+                    "id": company.id,
+                    "name": company_data["name"],
+                    "type": "COMPANY",
+                }
+            else:
+                performed_by = None
+
+            result.append(
+                {
+                    "event_type": upd.event_type,
+                    "label": upd.get_event_type_display(),
+                    "at": upd.event_at,
+                    "status": upd.status_at_event,
+                    "status_label": (
+                        status_labels.get(upd.status_at_event)
+                        if upd.status_at_event
+                        else None
+                    ),
+                    "title": upd.title,
+                    "remarks": upd.remarks,
+                    "by": performed_by,
+                    "company": company_data,
+                    "engineer": engineer_data,
+                }
             )
 
-        if component is None and raw_material is None:
-            raise serializers.ValidationError(
-                {"component": "Either component or raw material is required."}
-            )
-
-        return attrs
+        return result
 
     def get_assigned_engineer_details(self, obj):
         eng = obj.assigned_engineer
@@ -503,6 +548,121 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             return user.name
         return getattr(user, "email", str(user))
 
+    def to_representation(self, instance):
+        # Asset block
+        if instance.component_id:
+            asset = {
+                "type": "component",
+                "id": instance.component_id,
+                "name": instance.component.component_name,
+                "code": instance.component.component_code,
+                "serial_number": instance.serial_number,
+                "batch_number": instance.batch_number,
+            }
+        elif instance.raw_material_id:
+            asset = {
+                "type": "raw_material",
+                "id": instance.raw_material_id,
+                "name": instance.raw_material.name,
+                "code": instance.raw_material.code,
+                "serial_number": instance.serial_number,
+                "batch_number": instance.batch_number,
+            }
+        else:
+            asset = None
+
+        visits_qs = getattr(instance, "prefetched_visits", None)
+        if visits_qs is None:
+            visits_qs = instance.visits.all()
+
+        attachments_qs = getattr(instance, "prefetched_attachments", None)
+        if attachments_qs is None:
+            attachments_qs = instance.attachments.all()
+
+        spare_parts_qs = getattr(instance, "prefetched_spare_parts", None)
+        if spare_parts_qs is None:
+            spare_parts_qs = instance.spare_parts.select_related(
+                "component",
+                "raw_material",
+                "from_warehouse",
+                "stock_movement",
+                "raw_material_stock_movement",
+            )
+
+        return {
+            "id": instance.id,
+            "ticket_number": instance.ticket_number,
+            "status": instance.status,
+            "status_display": instance.get_status_display(),
+            "priority": instance.priority,
+            "priority_display": instance.get_priority_display(),
+            "maintenance_type": instance.maintenance_type,
+            "maintenance_type_display": instance.get_maintenance_type_display(),
+            "resolution_type": instance.resolution_type,
+            "resolution_type_display": (
+                instance.get_resolution_type_display()
+                if instance.resolution_type
+                else None
+            ),
+            "asset": asset,
+            "location": {
+                "site_location": instance.site_location,
+            },
+            "assignment": {
+                "engineer": self.get_assigned_engineer_details(instance),
+                "service_provider": self.get_service_provider_details(instance),
+                "planned_visit_date": instance.planned_visit_date,
+                "expected_resolution_date": instance.expected_resolution_date,
+                "assignment_remarks": instance.assignment_remarks,
+            },
+            "dates": self._event_dates(instance),
+            "timeline": self._build_timeline(instance),
+            "visits": TicketVisitSerializer(visits_qs, many=True).data,
+            "attachments": MaintenanceTicketAttachmentSerializer(
+                attachments_qs,
+                many=True,
+                context=self.context,
+            ).data,
+            "spare_parts": TicketSparePartSerializer(spare_parts_qs, many=True).data,
+            "description": instance.description,
+            "work_performed": instance.work_performed,
+            "remarks": instance.remarks,
+            "issue_category": instance.issue_category,
+            "sla_level": instance.sla_level,
+            "contact": {
+                "person": instance.contact_person,
+                "phone": instance.contact_no,
+                "email": instance.contact_email,
+            },
+            "reported_by": {
+                "id": instance.reported_by_id,
+                "name": self.get_reported_by_name(instance),
+            },
+            "completed_at": instance.completed_at,
+            "created_at": instance.created_at,
+            "updated_at": instance.updated_at,
+        }
+
+    def validate(self, attrs):
+        component = attrs.get(
+            "component", self.instance.component if self.instance else None
+        )
+        raw_material = attrs.get(
+            "raw_material", self.instance.raw_material if self.instance else None
+        )
+
+        if component is not None and raw_material is not None:
+            raise serializers.ValidationError(
+                {"component": "Select either a component or a raw material, not both."}
+            )
+
+        if component is None and raw_material is None:
+            raise serializers.ValidationError(
+                {"component": "Either component or raw material is required."}
+            )
+
+        return attrs
+
 
 # =========================================================
 # Timeline / Updates
@@ -512,6 +672,7 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
         source="get_event_type_display", read_only=True
     )
     performed_by_name = serializers.SerializerMethodField()
+    performed_by_engineer_name = serializers.SerializerMethodField()
     ticket_number = serializers.CharField(source="ticket.ticket_number", read_only=True)
     ticket_status = serializers.CharField(source="ticket.status", read_only=True)
     status_at_event_display = serializers.SerializerMethodField()
@@ -531,6 +692,8 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
             "remarks",
             "performed_by",
             "performed_by_name",
+            "performed_by_engineer",
+            "performed_by_engineer_name",
             "event_at",
             "created_at",
         ]
@@ -539,24 +702,25 @@ class MaintenanceTicketUpdateSerializer(serializers.ModelSerializer):
     def get_performed_by_name(self, obj):
         if not obj.performed_by:
             return None
-        user = obj.performed_by
-        full_name = ""
-        if hasattr(user, "get_full_name"):
-            full_name = (user.get_full_name() or "").strip()
-        if full_name:
-            return full_name
-        first = getattr(user, "first_name", "") or ""
-        last = getattr(user, "last_name", "") or ""
-        name = f"{first} {last}".strip()
-        if name:
-            return name
-        if getattr(user, "name", None):
-            return user.name
-        return getattr(user, "email", str(user))
+
+        company = obj.performed_by
+        return (
+            getattr(company, "company_name", None)
+            or getattr(company, "name", None)
+            or getattr(company, "email", None)
+            or str(company)
+        )
+
+    def get_performed_by_engineer_name(self, obj):
+        if not obj.performed_by_engineer:
+            return None
+
+        return obj.performed_by_engineer.name
 
     def get_status_at_event_display(self, obj):
         if not obj.status_at_event:
             return None
+
         labels = dict(MaintenanceTicket.Status.choices)
         return labels.get(obj.status_at_event, obj.status_at_event)
 
@@ -570,6 +734,7 @@ class MaintenanceTicketAttachmentSerializer(serializers.ModelSerializer):
     )
     file_url = serializers.SerializerMethodField()
     uploaded_by_name = serializers.SerializerMethodField()
+    uploaded_by_engineer_name = serializers.SerializerMethodField()
 
     class Meta:
         model = MaintenanceTicketAttachment
@@ -583,25 +748,44 @@ class MaintenanceTicketAttachmentSerializer(serializers.ModelSerializer):
             "document_type_display",
             "uploaded_by",
             "uploaded_by_name",
+            "uploaded_by_engineer",
+            "uploaded_by_engineer_name",
             "created_at",
         ]
-        read_only_fields = ["id", "uploaded_by", "created_at"]
+        read_only_fields = [
+            "id",
+            "uploaded_by",
+            "uploaded_by_engineer",
+            "created_at",
+        ]
 
     def get_file_url(self, obj):
         request = self.context.get("request")
+
         if obj.file and request:
             return request.build_absolute_uri(obj.file.url)
+
         if obj.file:
             return obj.file.url
+
         return None
 
     def get_uploaded_by_name(self, obj):
         if not obj.uploaded_by:
             return None
+
         user = obj.uploaded_by
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
+        return (
+            getattr(user, "name", None)
+            or getattr(user, "email", None)
+            or str(user)
         )
+
+    def get_uploaded_by_engineer_name(self, obj):
+        if not obj.uploaded_by_engineer:
+            return None
+
+        return obj.uploaded_by_engineer.name
 
 
 # =========================================================
@@ -612,6 +796,7 @@ class TicketVisitSerializer(serializers.ModelSerializer):
         source="get_visit_status_display", read_only=True
     )
     visited_by_name = serializers.SerializerMethodField()
+    visited_by_engineer_name = serializers.SerializerMethodField()
     duration_display = serializers.CharField(read_only=True)
 
     class Meta:
@@ -621,6 +806,8 @@ class TicketVisitSerializer(serializers.ModelSerializer):
             "ticket",
             "visited_by",
             "visited_by_name",
+            "visited_by_engineer",
+            "visited_by_engineer_name",
             "visit_status",
             "visit_status_display",
             "planned_visit_date",
@@ -634,15 +821,31 @@ class TicketVisitSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "visited_by",
+            "visited_by_engineer",
+            "created_at",
+            "updated_at",
+        ]
 
     def get_visited_by_name(self, obj):
         if not obj.visited_by:
             return None
-        user = obj.visited_by
-        return getattr(user, "get_full_name", lambda: None)() or getattr(
-            user, "email", str(user)
+
+        company = obj.visited_by
+        return (
+            getattr(company, "company_name", None)
+            or getattr(company, "name", None)
+            or getattr(company, "email", None)
+            or str(company)
         )
+
+    def get_visited_by_engineer_name(self, obj):
+        if not obj.visited_by_engineer:
+            return None
+
+        return obj.visited_by_engineer.name
 
 
 # =========================================================
@@ -774,17 +977,11 @@ class AssignEngineerSerializer(serializers.Serializer):
 # =========================================================
 class TicketVisitCheckInSerializer(serializers.Serializer):
     check_in_at = serializers.DateTimeField(required=False)
-    visit_location = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
-    latitude = serializers.DecimalField(
-        max_digits=10, decimal_places=7, required=False, allow_null=True
-    )
-    longitude = serializers.DecimalField(
-        max_digits=10, decimal_places=7, required=False, allow_null=True
-    )
+    visit_location = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    latitude = serializers.DecimalField(max_digits=10, decimal_places=7, required=False, allow_null=True)
+    longitude = serializers.DecimalField(max_digits=10, decimal_places=7, required=False, allow_null=True)
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-
+    images = serializers.ListField(child=serializers.ImageField(), required=False, allow_empty=True)
 
 # =========================================================
 # Visit Check-Out

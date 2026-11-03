@@ -127,6 +127,8 @@ class MaintenanceTicketUpdate(models.Model):
         RESOLVED = "RESOLVED", "Resolved"
         CANCELLED = "CANCELLED", "Cancelled"
         REMARK = "REMARK", "Remark"
+        TEST_PASSED = "TEST_PASSED", "Test Passed"
+        TEST_FAILED = "TEST_FAILED", "Test Failed"
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="updates")
     event_type = models.CharField(max_length=30, choices=EventType.choices)
@@ -135,6 +137,13 @@ class MaintenanceTicketUpdate(models.Model):
     remarks = models.TextField(blank=True, null=True)
     performed_by = models.ForeignKey(
         "organizations.Company",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_ticket_updates",
+    )
+    performed_by_engineer = models.ForeignKey(
+        Engineer,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -159,6 +168,9 @@ class MaintenanceTicketAttachment(models.Model):
 
     class DocumentType(models.TextChoices):
         BEFORE = "BEFORE", "Before"
+        DIAGNOSIS = "DIAGNOSIS", "Diagnosis"
+        WORK = "WORK", "Work"
+        TEST = "TEST", "Test"
         AFTER = "AFTER", "After"
         OTHER = "OTHER", "Other"
 
@@ -167,6 +179,13 @@ class MaintenanceTicketAttachment(models.Model):
     title = models.CharField(max_length=255, blank=True, null=True)
     document_type = models.CharField(max_length=20, choices=DocumentType.choices, default=DocumentType.OTHER)
     uploaded_by = models.ForeignKey("organizations.Company", on_delete=models.PROTECT, related_name="maintenance_ticket_attachments")
+    uploaded_by_engineer = models.ForeignKey(
+        Engineer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_ticket_attachments",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -187,6 +206,13 @@ class TicketVisit(models.Model):
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="visits")
     visited_by = models.ForeignKey("organizations.Company", on_delete=models.PROTECT, related_name="maintenance_ticket_visits")
+    visited_by_engineer = models.ForeignKey(
+        Engineer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_ticket_visits",
+    )
     visit_status = models.CharField(max_length=20, choices=VisitStatus.choices, default=VisitStatus.SCHEDULED)
     planned_visit_date = models.DateField(blank=True, null=True)
     check_in_at = models.DateTimeField(blank=True, null=True)

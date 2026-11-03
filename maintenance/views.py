@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Q, OuterRef, Subquery
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import status
@@ -9,7 +9,6 @@ from rest_framework.views import APIView
 from rest_framework.generics import get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.exceptions import PermissionDenied
-from django.db.models import Q, OuterRef, Subquery
 from organizations.models import Company, Engineer
 
 from .models import (
@@ -22,7 +21,6 @@ from .models import (
 )
 from .serializers import (
     MaintenanceTicketSerializer,
-    MaintenanceTicketListSerializer,
     MaintenanceTicketCreateSerializer,
     MaintenanceTicketUpdateSerializer,
     MaintenanceTicketAttachmentSerializer,
@@ -62,17 +60,65 @@ def get_ticket_for_user(request, pk, engineer_must_be_assigned=False):
 
 
 def _log_update(
-    ticket, event_type, title, performed_by, remarks=None, status_at_event=None
+    ticket,
+    event_type,
+    title,
+    user,
+    remarks="",
+    status_at_event=None,
+    event_at=None,
 ):
+    if isinstance(user, Engineer):
+        company = user.company
+        engineer = user
+    else:
+        company = user
+        engineer = None
+
     return MaintenanceTicketUpdate.objects.create(
         ticket=ticket,
         event_type=event_type,
-        status_at_event=status_at_event or ticket.status,
         title=title,
-        remarks=remarks or "",
-        performed_by=performed_by,
-        event_at=timezone.now(),
+        remarks=remarks,
+        performed_by=company,
+        performed_by_engineer=engineer,
+        status_at_event=status_at_event or ticket.status,
+        event_at=event_at or timezone.now(),
     )
+
+
+def save_ticket_images(ticket, request, user, document_type):
+    files = (
+        request.FILES.getlist("images")
+        or request.FILES.getlist("files")
+        or request.FILES.getlist("file")
+    )
+
+    created = []
+
+    if isinstance(user, Engineer):
+        company = user.company
+        engineer = user
+    else:
+        company = user
+        engineer = None
+
+    for uploaded_file in files:
+        attachment = MaintenanceTicketAttachment.objects.create(
+            ticket=ticket,
+            file=uploaded_file,
+            title=uploaded_file.name,
+            document_type=document_type,
+            uploaded_by=company,
+            uploaded_by_engineer=engineer,
+        )
+        created.append(attachment)
+
+    return MaintenanceTicketAttachmentSerializer(
+        created,
+        many=True,
+        context={"request": request},
+    ).data
 
 
 # =========================================================
@@ -139,35 +185,76 @@ class MaintenanceOverviewAPIView(APIView):
 # Ticket list and create
 # =========================================================
 
+
 class MaintenanceTicketListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        print("========== ENGINEER AUTH DEBUG ==========")
-        print("REQUEST USER:", request.user)
-        print("USER CLASS:", request.user.__class__)
-        print("USER ID:", request.user.id)
-        print("IS ENGINEER:", isinstance(request.user, Engineer))
-        print("ENGINEER ID:", request.user.id if isinstance(request.user, Engineer) else None)
-        print("========================================")
-
         company = get_company(request)
 
-        assignment_date = MaintenanceTicketUpdate.objects.filter(
-            ticket_id=OuterRef("pk"),
-            event_type=MaintenanceTicketUpdate.EventType.ASSIGNED
-        ).order_by("event_at", "id").values("event_at")[:1]
+        def event_at_subquery(event_type):
+            return (
+                MaintenanceTicketUpdate.objects.filter(
+                    ticket_id=OuterRef("pk"),
+                    event_type=event_type,
+                )
+                .order_by("-event_at", "-id")
+                .values("event_at")[:1]
+            )
 
-        qs = MaintenanceTicket.objects.filter(
-            company=company
-        ).select_related(
-            "assigned_engineer",
-            "component",
-            "raw_material",
-            "reported_by",
-        ).annotate(
-            engineer_assigned_at=Subquery(assignment_date)
-        ).order_by("-reported_at", "-id")
+        qs = (
+            MaintenanceTicket.objects.filter(company=company)
+            .select_related(
+                "assigned_engineer",
+                "component",
+                "raw_material",
+                "reported_by",
+            )
+            .annotate(
+                ticket_raised_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.TICKET_RAISED)
+                ),
+                under_review_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.UNDER_REVIEW)
+                ),
+                engineer_assigned_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.ASSIGNED)
+                ),
+                site_check_in_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.SITE_CHECK_IN)
+                ),
+                site_check_out_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.ONSITE_VISIT)
+                ),
+                diagnosis_started_at=Subquery(
+                    event_at_subquery(
+                        MaintenanceTicketUpdate.EventType.DIAGNOSIS_STARTED
+                    )
+                ),
+                repair_in_progress_at=Subquery(
+                    event_at_subquery(
+                        MaintenanceTicketUpdate.EventType.REPAIR_IN_PROGRESS
+                    )
+                ),
+                replace_in_progress_at=Subquery(
+                    event_at_subquery(
+                        MaintenanceTicketUpdate.EventType.REPLACE_IN_PROGRESS
+                    )
+                ),
+                work_in_progress_at=Subquery(
+                    event_at_subquery(
+                        MaintenanceTicketUpdate.EventType.WORK_IN_PROGRESS
+                    )
+                ),
+                resolved_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.RESOLVED)
+                ),
+                cancelled_at=Subquery(
+                    event_at_subquery(MaintenanceTicketUpdate.EventType.CANCELLED)
+                ),
+            )
+            .order_by("-reported_at", "-id")
+        )
 
         if isinstance(request.user, Engineer):
             qs = qs.filter(assigned_engineer_id=request.user.id)
@@ -216,23 +303,19 @@ class MaintenanceTicketListCreateAPIView(APIView):
         ]
 
         total_qs = qs
-        resolved_qs = qs.filter(
-            status=MaintenanceTicket.Status.RESOLVED
-        )
-        unresolved_qs = qs.exclude(
-            status__in=unresolved_statuses
-        )
+        resolved_qs = qs.filter(status=MaintenanceTicket.Status.RESOLVED)
+        unresolved_qs = qs.exclude(status__in=unresolved_statuses)
 
-        total_data = MaintenanceTicketListSerializer(
-            total_qs, many=True
+        total_data = MaintenanceTicketSerializer(
+            total_qs, many=True, context={"request": request}
         ).data
 
-        resolved_data = MaintenanceTicketListSerializer(
-            resolved_qs, many=True
+        resolved_data = MaintenanceTicketSerializer(
+            resolved_qs, many=True, context={"request": request}
         ).data
 
-        unresolved_data = MaintenanceTicketListSerializer(
-            unresolved_qs, many=True
+        unresolved_data = MaintenanceTicketSerializer(
+            unresolved_qs, many=True, context={"request": request}
         ).data
 
         return Response(
@@ -258,7 +341,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
             return Response(
                 {
                     "success": False,
-                    "message": "Engineers cannot raise tickets."
+                    "message": "Engineers cannot raise tickets.",
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
@@ -296,6 +379,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
+
 # =========================================================
 # Ticket detail
 # =========================================================
@@ -304,46 +388,30 @@ class MaintenanceTicketDetailAPIView(APIView):
 
     def get(self, request, pk):
         ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        ticket = MaintenanceTicket.objects.select_related(
-            "company",
-            "assigned_engineer",
-            "assigned_engineer__service_provider",
-            "service_provider",
-            "component",
-            "raw_material",
-            "reported_by",
-        ).get(pk=ticket.pk)
+        ticket = (
+            MaintenanceTicket.objects.select_related(
+                "company",
+                "assigned_engineer",
+                "assigned_engineer__service_provider",
+                "service_provider",
+                "component",
+                "raw_material",
+                "reported_by",
+            )
+            .prefetch_related(
+                "updates",
+                "attachments",
+                "visits",
+                "spare_parts__component",
+                "spare_parts__raw_material",
+                "spare_parts__from_warehouse",
+            )
+            .get(pk=ticket.pk)
+        )
 
         data = MaintenanceTicketSerializer(
             ticket,
             context={"request": request},
-        ).data
-
-        data["updates"] = MaintenanceTicketUpdateSerializer(
-            ticket.updates.all().order_by("event_at", "id"),
-            many=True,
-        ).data
-
-        data["attachments"] = MaintenanceTicketAttachmentSerializer(
-            ticket.attachments.all(),
-            many=True,
-            context={"request": request},
-        ).data
-
-        data["visits"] = TicketVisitSerializer(
-            ticket.visits.all(),
-            many=True,
-        ).data
-
-        data["spare_parts"] = TicketSparePartSerializer(
-            ticket.spare_parts.select_related(
-                "component",
-                "raw_material",
-                "from_warehouse",
-                "stock_movement",
-                "raw_material_stock_movement",
-            ),
-            many=True,
         ).data
 
         return Response(
@@ -363,6 +431,15 @@ class MaintenanceTicketDetailAPIView(APIView):
             )
 
         ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=False)
+
+        if "status" in request.data:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Ticket status cannot be changed directly. Use the workflow APIs.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = MaintenanceTicketSerializer(
             ticket,
@@ -401,6 +478,26 @@ class AssignEngineerAPIView(APIView):
             pk=pk,
             company=request.user,
         )
+
+        if ticket.status in (
+            MaintenanceTicket.Status.RESOLVED,
+            MaintenanceTicket.Status.CANCELLED,
+        ):
+            return Response(
+                {"success": False, "message": "A resolved or cancelled ticket cannot be assigned."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if ticket.status not in (
+            MaintenanceTicket.Status.RAISED,
+            MaintenanceTicket.Status.UNDER_REVIEW,
+            MaintenanceTicket.Status.ASSIGNED,
+            MaintenanceTicket.Status.UNRESOLVED,
+        ):
+            return Response(
+                {"success": False, "message": "Engineer can be assigned only to a raised, under-review, assigned, or unresolved ticket."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = AssignEngineerSerializer(
             data=request.data,
@@ -486,12 +583,15 @@ class AssignEngineerAPIView(APIView):
                     visit.visit_location = ticket.site_location
                     visit.visit_status = TicketVisit.VisitStatus.SCHEDULED
                     visit.visited_by = request.user
+                    visit.visited_by_engineer = None
+
                     visit.save(
                         update_fields=[
                             "planned_visit_date",
                             "visit_location",
                             "visit_status",
                             "visited_by",
+                            "visited_by_engineer",
                             "updated_at",
                         ]
                     )
@@ -521,10 +621,20 @@ class AssignEngineerAPIView(APIView):
 # =========================================================
 class TicketVisitCheckInAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, pk):
         ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
         company = company_for_log(request)
+
+        if ticket.status in (
+            MaintenanceTicket.Status.RESOLVED,
+            MaintenanceTicket.Status.CANCELLED,
+        ):
+            return Response(
+                {"success": False, "message": "A resolved or cancelled ticket cannot be checked in."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = TicketVisitCheckInSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -532,18 +642,34 @@ class TicketVisitCheckInAPIView(APIView):
 
         visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
 
-        if not visit:
+        if visit and visit.visit_status == TicketVisit.VisitStatus.CHECKED_IN:
+            return Response(
+                {
+                    "success": False,
+                    "message": "You are already checked in for this ticket.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        engineer = request.user if isinstance(request.user, Engineer) else None
+
+        if not visit or visit.visit_status == TicketVisit.VisitStatus.COMPLETED:
             visit = TicketVisit(ticket=ticket, visited_by=company)
 
         visit.visited_by = company
+        visit.visited_by_engineer = engineer
         visit.visit_status = TicketVisit.VisitStatus.CHECKED_IN
         visit.check_in_at = data.get("check_in_at") or timezone.now()
+        visit.check_out_at = None
         visit.visit_location = data.get("visit_location") or ticket.site_location
 
         if data.get("latitude") is not None:
             visit.latitude = data["latitude"]
+
         if data.get("longitude") is not None:
             visit.longitude = data["longitude"]
+
         if data.get("remarks"):
             visit.remarks = data["remarks"]
 
@@ -553,15 +679,23 @@ class TicketVisitCheckInAPIView(APIView):
             MaintenanceTicket.Status.RAISED,
             MaintenanceTicket.Status.ASSIGNED,
             MaintenanceTicket.Status.UNDER_REVIEW,
+            MaintenanceTicket.Status.UNRESOLVED,
         ):
             ticket.status = MaintenanceTicket.Status.IN_PROGRESS
             ticket.save(update_fields=["status", "updated_at"])
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.BEFORE,
+        )
 
         _log_update(
             ticket,
             MaintenanceTicketUpdate.EventType.SITE_CHECK_IN,
             "Site check-in",
-            company,
+            request.user,
             remarks=data.get("remarks") or "",
             status_at_event=ticket.status,
         )
@@ -570,7 +704,378 @@ class TicketVisitCheckInAPIView(APIView):
             {
                 "success": True,
                 "message": "Check-in recorded successfully.",
-                "data": TicketVisitSerializer(visit).data,
+                "data": {
+                    "visit": TicketVisitSerializer(
+                        visit, context={"request": request}
+                    ).data,
+                    "images": images,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# =======================================================
+# Diagnosis submission (assigned engineer only)
+# =======================================================
+class TicketDiagnosisAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        company = company_for_log(request)
+
+        if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
+            return Response(
+                {"success": False, "message": "Ticket must be IN_PROGRESS before diagnosis."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not ticket.updates.filter(
+            event_type=MaintenanceTicketUpdate.EventType.SITE_CHECK_IN
+        ).exists():
+            return Response(
+                {"success": False, "message": "Please complete check-in first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        diagnosis = request.data.get("diagnosis")
+        fault_description = request.data.get("fault_description")
+        root_cause = request.data.get("root_cause")
+        recommended_action = request.data.get("recommended_action")
+        remarks = request.data.get("remarks", "")
+
+        if not diagnosis:
+            return Response(
+                {"success": False, "message": "Diagnosis is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        details = (
+            f"Diagnosis: {diagnosis}\n"
+            f"Fault Description: {fault_description or ''}\n"
+            f"Root Cause: {root_cause or ''}\n"
+            f"Recommended Action: {recommended_action or ''}\n"
+            f"Remarks: {remarks}"
+        )
+
+        update = _log_update(
+            ticket,
+            MaintenanceTicketUpdate.EventType.DIAGNOSIS_STARTED,
+            "Diagnosis completed",
+            request.user,
+            remarks=details,
+        )
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.DIAGNOSIS,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Diagnosis submitted successfully.",
+                "data": {
+                    "diagnosis": MaintenanceTicketUpdateSerializer(update).data,
+                    "images": images,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# ========================================================
+# Work submission (assigned engineer only)
+# ========================================================
+class TicketWorkAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        company = company_for_log(request)
+
+        if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
+            return Response(
+                {"success": False, "message": "Ticket must be IN_PROGRESS before submitting work. Check in again if the ticket is unresolved."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not ticket.updates.filter(
+            event_type=MaintenanceTicketUpdate.EventType.DIAGNOSIS_STARTED
+        ).exists():
+            return Response(
+                {"success": False, "message": "Please complete diagnosis first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        work_type = (request.data.get("work_type") or "").upper()
+        work_description = request.data.get("work_description")
+        remarks = request.data.get("remarks", "")
+
+        if work_type not in ["REPAIR", "REPLACEMENT"]:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Work type must be REPAIR or REPLACEMENT.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not work_description:
+            return Response(
+                {"success": False, "message": "Work description is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        event_type = (
+            MaintenanceTicketUpdate.EventType.REPAIR_IN_PROGRESS
+            if work_type == "REPAIR"
+            else MaintenanceTicketUpdate.EventType.REPLACE_IN_PROGRESS
+        )
+
+        details = (
+            f"Work Type: {work_type}\n"
+            f"Work Description: {work_description}\n"
+            f"Remarks: {remarks}"
+        )
+
+        ticket.work_performed = work_description
+        ticket.save(update_fields=["work_performed", "updated_at"])
+
+        update = _log_update(
+            ticket,
+            event_type,
+            f"{work_type} work submitted",
+            request.user,
+            remarks=details,
+        )
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.WORK,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Work details submitted successfully.",
+                "data": {
+                    "work": MaintenanceTicketUpdateSerializer(update).data,
+                    "images": images,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# =========================================================
+# Testing submission (assigned engineer only)
+# =========================================================
+class TicketTestAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        company = company_for_log(request)
+
+        if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
+            return Response(
+                {"success": False, "message": "Ticket must be IN_PROGRESS before testing."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        work_events = [
+            MaintenanceTicketUpdate.EventType.REPAIR_IN_PROGRESS,
+            MaintenanceTicketUpdate.EventType.REPLACE_IN_PROGRESS,
+        ]
+
+        if not ticket.updates.filter(event_type__in=work_events).exists():
+            return Response(
+                {"success": False, "message": "Please submit Work first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        test_procedure = request.data.get("test_procedure")
+        test_result = request.data.get("test_result")
+        test_status = (request.data.get("test_status") or "").upper()
+        remarks = request.data.get("remarks", "")
+
+        if not test_procedure or not test_result:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Test procedure and result are required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if test_status not in ["PASS", "FAIL"]:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Test status must be PASS or FAIL.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        event_type = (
+            MaintenanceTicketUpdate.EventType.TEST_PASSED
+            if test_status == "PASS"
+            else MaintenanceTicketUpdate.EventType.TEST_FAILED
+        )
+
+        details = (
+            f"Test Status: {test_status}\n"
+            f"Test Procedure: {test_procedure}\n"
+            f"Test Result: {test_result}\n"
+            f"Remarks: {remarks}"
+        )
+
+        if test_status == "FAIL":
+            ticket.status = MaintenanceTicket.Status.UNRESOLVED
+            ticket.save(update_fields=["status", "updated_at"])
+
+        update = _log_update(
+            ticket,
+            event_type,
+            f"Testing {test_status}",
+            request.user,
+            remarks=details,
+            status_at_event=ticket.status,
+        )
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.TEST,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": f"Testing {test_status.lower()} successfully recorded.",
+                "data": {
+                    "test": MaintenanceTicketUpdateSerializer(update).data,
+                    "images": images,
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# ========================================================
+# Ticket completion (assigned engineer only)
+# ========================================================
+class TicketCompleteAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        company = company_for_log(request)
+
+        if ticket.status == MaintenanceTicket.Status.RESOLVED:
+            return Response(
+                {"success": False, "message": "This ticket is already resolved."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if ticket.status == MaintenanceTicket.Status.CANCELLED:
+            return Response(
+                {"success": False, "message": "Cancelled tickets cannot be completed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
+            return Response(
+                {"success": False, "message": "Ticket must be IN_PROGRESS and have a passed test before completion."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        latest_test = (
+            ticket.updates.filter(
+                event_type__in=[
+                    MaintenanceTicketUpdate.EventType.TEST_PASSED,
+                    MaintenanceTicketUpdate.EventType.TEST_FAILED,
+                ]
+            )
+            .order_by("-event_at", "-id")
+            .first()
+        )
+
+        if not latest_test:
+            return Response(
+                {"success": False, "message": "Please complete testing first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if latest_test.event_type != MaintenanceTicketUpdate.EventType.TEST_PASSED:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Testing failed. Please perform the work and test again.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ResolveTicketSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        ticket.status = MaintenanceTicket.Status.RESOLVED
+        ticket.resolution_type = data["resolution_type"]
+        ticket.work_performed = data.get("work_performed") or ticket.work_performed
+        ticket.remarks = data.get("remarks") or ticket.remarks
+        ticket.completed_at = data.get("completed_at") or timezone.now()
+
+        ticket.save(
+            update_fields=[
+                "status",
+                "resolution_type",
+                "work_performed",
+                "remarks",
+                "completed_at",
+                "updated_at",
+            ]
+        )
+
+        update = _log_update(
+            ticket,
+            MaintenanceTicketUpdate.EventType.RESOLVED,
+            "Maintenance completed",
+            request.user,
+            remarks=data.get("remarks") or data.get("work_performed") or "",
+            status_at_event=MaintenanceTicket.Status.RESOLVED,
+        )
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.AFTER,
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Maintenance completed successfully.",
+                "data": {
+                    "ticket": MaintenanceTicketSerializer(
+                        ticket,
+                        context={"request": request},
+                    ).data,
+                    "completion": MaintenanceTicketUpdateSerializer(update).data,
+                    "images": images,
+                },
             },
             status=status.HTTP_200_OK,
         )
@@ -618,9 +1123,10 @@ class TicketVisitCheckOutAPIView(APIView):
             ticket,
             MaintenanceTicketUpdate.EventType.ONSITE_VISIT,
             "Site check-out",
-            company,
+            request.user,
             remarks=visit.remarks or "",
             status_at_event=ticket.status,
+            event_at=visit.check_out_at,
         )
 
         return Response(
@@ -649,49 +1155,64 @@ class TicketAddUpdateAPIView(APIView):
         )
         title = request.data.get("title") or event_type
         remarks = request.data.get("remarks") or ""
-        new_status = request.data.get("status")
 
-        if event_type not in dict(MaintenanceTicketUpdate.EventType.choices):
+        allowed_events = {
+            MaintenanceTicketUpdate.EventType.REMARK,
+            MaintenanceTicketUpdate.EventType.UNDER_REVIEW,
+            MaintenanceTicketUpdate.EventType.CANCELLED,
+        }
+
+        if event_type not in allowed_events:
             return Response(
                 {
                     "success": False,
-                    "message": "Invalid event type.",
-                    "data": {
-                        "allowed_event_types": list(
-                            dict(MaintenanceTicketUpdate.EventType.choices).keys()
-                        )
-                    },
+                    "message": "This endpoint accepts only REMARK, UNDER_REVIEW, or CANCELLED events. Use the dedicated workflow APIs for other events.",
+                    "data": {"allowed_event_types": list(allowed_events)},
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if new_status:
-            if isinstance(request.user, Engineer):
+        if "status" in request.data:
+            return Response(
+                {"success": False, "message": "Do not send status here. Status is updated automatically from the event type."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if event_type in (
+            MaintenanceTicketUpdate.EventType.UNDER_REVIEW,
+            MaintenanceTicketUpdate.EventType.CANCELLED,
+        ) and isinstance(request.user, Engineer):
+            return Response(
+                {"success": False, "message": "Only the company can review or cancel a ticket."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if event_type == MaintenanceTicketUpdate.EventType.UNDER_REVIEW:
+            if ticket.status != MaintenanceTicket.Status.RAISED:
                 return Response(
-                    {
-                        "success": False,
-                        "message": "Engineers cannot change ticket status via update. Use resolve.",
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            valid_statuses = dict(MaintenanceTicket.Status.choices)
-            if new_status.upper() not in valid_statuses:
-                return Response(
-                    {
-                        "success": False,
-                        "message": "Invalid ticket status.",
-                        "data": {"allowed_statuses": list(valid_statuses.keys())},
-                    },
+                    {"success": False, "message": "Only a RAISED ticket can move to UNDER_REVIEW."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            ticket.status = new_status.upper()
+            ticket.status = MaintenanceTicket.Status.UNDER_REVIEW
+            ticket.save(update_fields=["status", "updated_at"])
+
+        elif event_type == MaintenanceTicketUpdate.EventType.CANCELLED:
+            if ticket.status in (
+                MaintenanceTicket.Status.RESOLVED,
+                MaintenanceTicket.Status.CANCELLED,
+            ):
+                return Response(
+                    {"success": False, "message": "This ticket is already in a terminal status."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            ticket.status = MaintenanceTicket.Status.CANCELLED
             ticket.save(update_fields=["status", "updated_at"])
 
         update = _log_update(
             ticket,
             event_type,
             title,
-            company,
+            request.user,
             remarks=remarks,
             status_at_event=ticket.status,
         )
@@ -704,7 +1225,6 @@ class TicketAddUpdateAPIView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
-
 
 # =========================================================
 # Attachments
@@ -731,7 +1251,12 @@ class TicketAttachmentListCreateAPIView(APIView):
 
     def post(self, request, pk):
         ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        company = company_for_log(request)
+        if isinstance(request.user, Engineer):
+            uploaded_by = request.user.company
+            uploaded_by_engineer = request.user
+        else:
+            uploaded_by = request.user
+            uploaded_by_engineer = None
 
         files = request.FILES.getlist("files") or request.FILES.getlist("file")
         if not files and request.FILES.get("file"):
@@ -765,7 +1290,8 @@ class TicketAttachmentListCreateAPIView(APIView):
                 file=uploaded_file,
                 title=getattr(uploaded_file, "name", "") or "",
                 document_type=doc_type,
-                uploaded_by=company,
+                uploaded_by=uploaded_by,
+                uploaded_by_engineer=uploaded_by_engineer,
             )
             created.append(attachment)
 
@@ -821,57 +1347,6 @@ class TicketSparePartListCreateAPIView(APIView):
                 ).data,
             },
             status=status.HTTP_201_CREATED,
-        )
-
-
-# =========================================================
-# Resolve ticket
-# =========================================================
-class ResolveTicketAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        company = company_for_log(request)
-
-        serializer = ResolveTicketSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        ticket.status = MaintenanceTicket.Status.RESOLVED
-        ticket.resolution_type = data["resolution_type"]
-        ticket.work_performed = data.get("work_performed") or ""
-        ticket.remarks = data.get("remarks") or ticket.remarks
-        ticket.completed_at = data.get("completed_at") or timezone.now()
-        ticket.save(
-            update_fields=[
-                "status",
-                "resolution_type",
-                "work_performed",
-                "remarks",
-                "completed_at",
-                "updated_at",
-            ]
-        )
-
-        _log_update(
-            ticket,
-            MaintenanceTicketUpdate.EventType.RESOLVED,
-            f"Ticket resolved - {data['resolution_type']}",
-            company,
-            remarks=data.get("work_performed") or data.get("remarks") or "",
-            status_at_event=MaintenanceTicket.Status.RESOLVED,
-        )
-
-        return Response(
-            {
-                "success": True,
-                "message": "Ticket resolved successfully.",
-                "data": MaintenanceTicketSerializer(
-                    ticket, context={"request": request}
-                ).data,
-            },
-            status=status.HTTP_200_OK,
         )
 
 

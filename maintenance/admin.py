@@ -136,6 +136,7 @@ class MaintenanceTicketUpdateAdmin(admin.ModelAdmin):
         "status_at_event",
         "title",
         "performed_by",
+        "performed_by_engineer",
         "event_at",
     )
 
@@ -158,6 +159,8 @@ class MaintenanceTicketAttachmentAdmin(admin.ModelAdmin):
         "title",
         "document_type",
         "uploaded_by",
+        "uploaded_by_engineer",
+        "file",
         "created_at",
     )
 
@@ -176,6 +179,7 @@ class TicketVisitAdmin(admin.ModelAdmin):
         "id",
         "ticket",
         "visited_by",
+        "visited_by_engineer",
         "visit_status",
         "planned_visit_date",
         "check_in_at",

@@ -10,15 +10,13 @@ sys.path.insert(0, str(BASE_DIR))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cmms.settings")
 
 import django
+
 django.setup()
 
-from django.utils import timezone
 from django.db import transaction
+from django.utils import timezone
 
-from maintenance.models import (
-    MaintenanceTicket,
-    MaintenanceTicketUpdate,
-)
+from maintenance.models import MaintenanceTicket, MaintenanceTicketUpdate
 from organizations.models import Company
 from components.models import Component, ComponentSerial
 from raw_materials.models import RawMaterial, RawMaterialUnit
@@ -36,42 +34,54 @@ DESCRIPTION_PREFIX = "Auto-generated ticket for testing"
 
 def get_random_asset(company):
     """
-    Prefer assets that have an assignable unit:
-    - Component with at least one ISSUED serial (in field)
-    - Raw material with at least one AVAILABLE unit
+    Select an active component that has an ISSUED serial, or an active
+    raw material that has an AVAILABLE unit.
     """
     available_assets = []
 
-    for component in Component.objects.filter(company=company, is_active=True):
-        has_issued = ComponentSerial.objects.filter(
+    components = Component.objects.filter(
+        company=company,
+        is_active=True,
+    )
+
+    for component in components:
+        has_issued_serial = ComponentSerial.objects.filter(
             company=company,
             component=component,
             status=ComponentSerial.Status.ISSUED,
             is_active=True,
         ).exists()
-        if has_issued:
+
+        if has_issued_serial:
             available_assets.append(("COMPONENT", component))
 
-    for material in RawMaterial.objects.filter(company=company, is_active=True):
-        has_unit = RawMaterialUnit.objects.filter(
+    raw_materials = RawMaterial.objects.filter(
+        company=company,
+        is_active=True,
+    )
+
+    for material in raw_materials:
+        has_available_unit = RawMaterialUnit.objects.filter(
             raw_material=material,
             raw_material__company=company,
             status=RawMaterialUnit.Status.AVAILABLE,
         ).exists()
-        if has_unit:
+
+        if has_available_unit:
             available_assets.append(("RAW_MATERIAL", material))
 
     if not available_assets:
         raise ValueError(
-            "No component with ISSUED serial or raw material with AVAILABLE unit. "
-            "Goods-issue a component serial (or create a raw unit) first."
+            "No eligible asset found. At least one active component must have "
+            "an ISSUED serial, or one active raw material must have an "
+            "AVAILABLE unit."
         )
 
     return random.choice(available_assets)
 
 
 def pick_component_serial(company, component):
-    serial = (
+    return (
         ComponentSerial.objects.filter(
             company=company,
             component=component,
@@ -81,15 +91,10 @@ def pick_component_serial(company, component):
         .order_by("created_at", "id")
         .first()
     )
-    if not serial:
-        raise ValueError(
-            f"No ISSUED serial for component id={component.pk} ({component.component_code})."
-        )
-    return serial
 
 
 def pick_raw_unit(company, material):
-    unit = (
+    return (
         RawMaterialUnit.objects.filter(
             raw_material=material,
             raw_material__company=company,
@@ -99,11 +104,6 @@ def pick_raw_unit(company, material):
         .order_by("created_at", "id")
         .first()
     )
-    if not unit:
-        raise ValueError(
-            f"No AVAILABLE unit for raw material id={material.pk}."
-        )
-    return unit
 
 
 @transaction.atomic
@@ -133,17 +133,33 @@ def raise_ticket():
 
     if ticket_type == "COMPONENT":
         serial = pick_component_serial(company, asset)
+
+        if serial is None:
+            raise ValueError(
+                f"No ISSUED serial found for component "
+                f"id={asset.pk} ({asset.component_code})."
+            )
+
         ticket_data["component"] = asset
-        ticket_data["serial_number"] = serial.serial_number  # e.g. AUTO-0001-000001
+        ticket_data["serial_number"] = serial.serial_number
         ticket_data["batch_number"] = serial.batch_number
+
         asset_label = f"{asset.component_code} / {serial.serial_number}"
+
     else:
         unit = pick_raw_unit(company, asset)
+
+        if unit is None:
+            raise ValueError(
+                f"No AVAILABLE unit found for raw material id={asset.pk}."
+            )
+
         ticket_data["raw_material"] = asset
         ticket_data["serial_number"] = unit.unit_code
         ticket_data["batch_number"] = (
             unit.receipt.batch_number if unit.receipt_id else None
         )
+
         asset_label = f"{asset.code} / {unit.unit_code}"
 
     ticket = MaintenanceTicket.objects.create(**ticket_data)
@@ -158,9 +174,7 @@ def raise_ticket():
         event_at=current_time,
     )
 
-    company_name = getattr(company, "company_name", None) or getattr(
-        company, "name", str(company)
-    )
+    company_name = getattr(company, "company_name", None) or str(company)
 
     print(
         f"[{timezone.localtime(current_time)}] "
@@ -171,31 +185,41 @@ def raise_ticket():
         f"| Asset: {asset_label} "
         f"| Asset ID: {asset.pk} "
         f"| Serial: {ticket.serial_number} "
-        f"| Ticket ID: {ticket.pk}"
+        f"| Ticket ID: {ticket.pk}",
+        flush=True,
     )
 
     return ticket
 
 
-if __name__ == "__main__":
+def main():
     print(
         f"Auto-raise every {INTERVAL_SECONDS // 60} minutes "
         f"| company_id={COMPANY_ID} "
-        f"| component=ISSUED serial | raw_material=AVAILABLE unit"
+        f"| component=ISSUED serial "
+        f"| raw_material=AVAILABLE unit",
+        flush=True,
     )
-    print("Ctrl+C to stop.\n")
+    print("Press Ctrl+C to stop.\n", flush=True)
 
     while True:
         try:
             raise_ticket()
         except KeyboardInterrupt:
-            print("\nAuto-ticket script stopped.")
+            print("\nAuto-ticket script stopped.", flush=True)
             break
-        except Exception as e:
-            print(f"[{timezone.localtime(timezone.now())}] Error: {e}")
+        except Exception as exc:
+            print(
+                f"[{timezone.localtime(timezone.now())}] Error: {exc}",
+                flush=True,
+            )
 
         try:
             time.sleep(INTERVAL_SECONDS)
         except KeyboardInterrupt:
-            print("\nAuto-ticket script stopped.")
+            print("\nAuto-ticket script stopped.", flush=True)
             break
+
+
+if __name__ == "__main__":
+    main()

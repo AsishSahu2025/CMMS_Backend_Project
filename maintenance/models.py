@@ -34,6 +34,18 @@ class MaintenanceTicket(models.Model):
         ONSITE = "ONSITE", "Onsite"
         OFFSITE = "OFFSITE", "Offsite"
 
+    class IssueCategory(models.TextChoices):
+        ELECTRICAL = "ELECTRICAL", "Electrical"
+        MECHANICAL = "MECHANICAL", "Mechanical"
+        HYDRAULIC = "HYDRAULIC", "Hydraulic"
+        PNEUMATIC = "PNEUMATIC", "Pneumatic"
+        INSTRUMENTATION = "INSTRUMENTATION", "Instrumentation"
+        AUTOMATION = "AUTOMATION", "Automation"
+        SOFTWARE = "SOFTWARE", "Software"
+        STRUCTURAL = "STRUCTURAL", "Structural"
+        PROCESS = "PROCESS", "Process"
+        OTHER = "OTHER", "Other"
+
     company = models.ForeignKey("organizations.Company", on_delete=models.CASCADE, related_name="maintenance_tickets")
     ticket_number = models.CharField(max_length=30, unique=True, editable=False, blank=True)
     maintenance_type = models.CharField(max_length=20, choices=MaintenanceType.choices, default=MaintenanceType.ONSITE)
@@ -42,7 +54,7 @@ class MaintenanceTicket(models.Model):
     raw_material = models.ForeignKey("raw_materials.RawMaterial", on_delete=models.PROTECT, related_name="maintenance_tickets", null=True, blank=True)
     serial_number = models.CharField(max_length=100, blank=True, null=True)
     batch_number = models.CharField(max_length=100, blank=True, null=True)
-    issue_category = models.CharField(max_length=100, blank=True, null=True)
+    issue_category = models.CharField(max_length=100, choices=IssueCategory.choices, blank=True, null=True)
     priority = models.CharField(max_length=20, choices=Priority.choices, default=Priority.MEDIUM)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.RAISED)
     resolution_type = models.CharField(max_length=20, choices=ResolutionType.choices, blank=True, null=True)
@@ -175,6 +187,7 @@ class MaintenanceTicketAttachment(models.Model):
         OTHER = "OTHER", "Other"
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="attachments")
+    ticket_update = models.ForeignKey("MaintenanceTicketUpdate", on_delete=models.SET_NULL, null=True,blank=True, related_name="attachments")
     file = models.FileField(upload_to="maintenance_tickets/%Y/%m/")
     title = models.CharField(max_length=255, blank=True, null=True)
     document_type = models.CharField(max_length=20, choices=DocumentType.choices, default=DocumentType.OTHER)
@@ -245,11 +258,13 @@ class TicketSparePart(models.Model):
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="spare_parts")
     component = models.ForeignKey("components.Component", on_delete=models.PROTECT, related_name="ticket_spare_parts", null=True, blank=True)
+    component_serials = models.ManyToManyField("components.ComponentSerial", blank=True, related_name="ticket_spare_parts")
     raw_material = models.ForeignKey("raw_materials.RawMaterial", on_delete=models.PROTECT, related_name="ticket_spare_parts", null=True, blank=True)
+    raw_materials_units = models.ManyToManyField("raw_materials.RawMaterialUnit", blank=True, related_name="ticket_spare_parts")
     part_name = models.CharField(max_length=255, blank=True, null=True)
     part_code = models.CharField(max_length=100, blank=True, null=True)
     quantity = models.PositiveIntegerField(default=1)
-    from_warehouse = models.ForeignKey("warehouses.Warehouse", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
+    from_warehouse = models.ForeignKey("warehouses.Warehouse", on_delete=models.SET_NULL, null=True, blank=False, related_name="ticket_spare_parts")
     stock_movement = models.ForeignKey("components.ComponentStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
     raw_material_stock_movement = models.ForeignKey("raw_materials.RawMaterialStockMovement", on_delete=models.SET_NULL, null=True, blank=True, related_name="ticket_spare_parts")
     remarks = models.TextField(blank=True, null=True)

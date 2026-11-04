@@ -1,15 +1,21 @@
+from decimal import Decimal
+
 from django.db import transaction
-from django.db.models import Count, Q, OuterRef, Subquery
+from django.db.models import Count, Q, OuterRef, Prefetch, Subquery
 from django.db.models.functions import TruncDate
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import request, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.generics import get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.exceptions import PermissionDenied
+from components.models import Component, ComponentSerial, ComponentStockMovement, ComponentWarehouseStock
 from organizations.models import Company, Engineer
+from raw_materials.models import RawMaterial, RawMaterialStockMovement, RawMaterialUnit, RawMaterialWarehouseStock
+from warehouses.models import Warehouse
+from warehouses.models import Warehouse
 
 from .models import (
     MaintenanceTicket,
@@ -20,6 +26,7 @@ from .models import (
     TicketSparePart,
 )
 from .serializers import (
+    MaintenanceTicketListSerializer,
     MaintenanceTicketSerializer,
     MaintenanceTicketCreateSerializer,
     MaintenanceTicketUpdateSerializer,
@@ -87,7 +94,7 @@ def _log_update(
     )
 
 
-def save_ticket_images(ticket, request, user, document_type):
+def save_ticket_images(ticket, request, user, document_type, ticket_update=None):
     files = (
         request.FILES.getlist("images")
         or request.FILES.getlist("files")
@@ -106,6 +113,7 @@ def save_ticket_images(ticket, request, user, document_type):
     for uploaded_file in files:
         attachment = MaintenanceTicketAttachment.objects.create(
             ticket=ticket,
+            ticket_update=ticket_update,
             file=uploaded_file,
             title=uploaded_file.name,
             document_type=document_type,
@@ -185,7 +193,6 @@ class MaintenanceOverviewAPIView(APIView):
 # Ticket list and create
 # =========================================================
 
-
 class MaintenanceTicketListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -206,6 +213,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
             MaintenanceTicket.objects.filter(company=company)
             .select_related(
                 "assigned_engineer",
+                "service_provider",
                 "component",
                 "raw_material",
                 "reported_by",
@@ -306,26 +314,24 @@ class MaintenanceTicketListCreateAPIView(APIView):
         resolved_qs = qs.filter(status=MaintenanceTicket.Status.RESOLVED)
         unresolved_qs = qs.exclude(status__in=unresolved_statuses)
 
-        total_data = MaintenanceTicketSerializer(
-            total_qs, many=True, context={"request": request}
-        ).data
+        total_count = total_qs.count()
+        resolved_count = resolved_qs.count()
+        unresolved_count = unresolved_qs.count()
 
-        resolved_data = MaintenanceTicketSerializer(
-            resolved_qs, many=True, context={"request": request}
-        ).data
+        total_data = MaintenanceTicketListSerializer(total_qs, many=True).data
 
-        unresolved_data = MaintenanceTicketSerializer(
-            unresolved_qs, many=True, context={"request": request}
-        ).data
+        resolved_data = MaintenanceTicketListSerializer(resolved_qs, many=True).data
+
+        unresolved_data = MaintenanceTicketListSerializer(unresolved_qs, many=True).data
 
         return Response(
             {
                 "success": True,
                 "message": "Tickets retrieved successfully.",
                 "count": {
-                    "total": total_qs.count(),
-                    "resolved": resolved_qs.count(),
-                    "unresolved": unresolved_qs.count(),
+                    "total": total_count,
+                    "resolved": resolved_count,
+                    "unresolved": unresolved_count,
                 },
                 "data": {
                     "total": total_data,
@@ -387,7 +393,12 @@ class MaintenanceTicketDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True,
+        )
+
         ticket = (
             MaintenanceTicket.objects.select_related(
                 "company",
@@ -402,9 +413,20 @@ class MaintenanceTicketDetailAPIView(APIView):
                 "updates",
                 "attachments",
                 "visits",
-                "spare_parts__component",
-                "spare_parts__raw_material",
-                "spare_parts__from_warehouse",
+                Prefetch(
+                    "spare_parts",
+                    queryset=TicketSparePart.objects.select_related(
+                        "component",
+                        "raw_material",
+                        "from_warehouse",
+                        "stock_movement",
+                        "raw_material_stock_movement",
+                    ).prefetch_related(
+                        "component_serials",
+                        "raw_material_units",
+                    ),
+                    to_attr="prefetched_spare_parts",
+                ),
             )
             .get(pk=ticket.pk)
         )
@@ -484,7 +506,10 @@ class AssignEngineerAPIView(APIView):
             MaintenanceTicket.Status.CANCELLED,
         ):
             return Response(
-                {"success": False, "message": "A resolved or cancelled ticket cannot be assigned."},
+                {
+                    "success": False,
+                    "message": "A resolved or cancelled ticket cannot be assigned.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -495,7 +520,10 @@ class AssignEngineerAPIView(APIView):
             MaintenanceTicket.Status.UNRESOLVED,
         ):
             return Response(
-                {"success": False, "message": "Engineer can be assigned only to a raised, under-review, assigned, or unresolved ticket."},
+                {
+                    "success": False,
+                    "message": "Engineer can be assigned only to a raised, under-review, assigned, or unresolved ticket.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -619,6 +647,8 @@ class AssignEngineerAPIView(APIView):
 # =========================================================
 # Visit check-in (assigned engineer or company)
 # =========================================================
+
+
 class TicketVisitCheckInAPIView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
@@ -632,7 +662,10 @@ class TicketVisitCheckInAPIView(APIView):
             MaintenanceTicket.Status.CANCELLED,
         ):
             return Response(
-                {"success": False, "message": "A resolved or cancelled ticket cannot be checked in."},
+                {
+                    "success": False,
+                    "message": "A resolved or cancelled ticket cannot be checked in.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -684,20 +717,21 @@ class TicketVisitCheckInAPIView(APIView):
             ticket.status = MaintenanceTicket.Status.IN_PROGRESS
             ticket.save(update_fields=["status", "updated_at"])
 
-        images = save_ticket_images(
-            ticket,
-            request,
-            request.user,
-            MaintenanceTicketAttachment.DocumentType.BEFORE,
-        )
-
-        _log_update(
+        update = _log_update(
             ticket,
             MaintenanceTicketUpdate.EventType.SITE_CHECK_IN,
             "Site check-in",
             request.user,
             remarks=data.get("remarks") or "",
             status_at_event=ticket.status,
+        )
+
+        images = save_ticket_images(
+            ticket,
+            request,
+            request.user,
+            MaintenanceTicketAttachment.DocumentType.BEFORE,
+            ticket_update=update,
         )
 
         return Response(
@@ -723,41 +757,106 @@ class TicketDiagnosisAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True
+        )
         company = company_for_log(request)
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
-                {"success": False, "message": "Ticket must be IN_PROGRESS before diagnosis."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "success": False,
+                    "message": "Ticket must be IN_PROGRESS before diagnosis."
+                },
+                status=status.HTTP_400_BAD_REQUEST
             )
 
         if not ticket.updates.filter(
             event_type=MaintenanceTicketUpdate.EventType.SITE_CHECK_IN
         ).exists():
             return Response(
-                {"success": False, "message": "Please complete check-in first."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "success": False,
+                    "message": "Please complete check-in first."
+                },
+                status=status.HTTP_400_BAD_REQUEST
             )
 
-        diagnosis = request.data.get("diagnosis")
-        fault_description = request.data.get("fault_description")
-        root_cause = request.data.get("root_cause")
-        recommended_action = request.data.get("recommended_action")
-        remarks = request.data.get("remarks", "")
+        observed_condition = request.data.get("observed_condition", "").strip()
+        root_cause = request.data.get("root_cause", "").strip()
+        issue_category = request.data.get("issue_category", "").strip()
+        priority = request.data.get("priority", "").strip()
+        diagnosis_remarks = request.data.get("diagnosis_remarks", "").strip()
 
-        if not diagnosis:
+        if not observed_condition:
             return Response(
-                {"success": False, "message": "Diagnosis is required."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "success": False,
+                    "message": "Observed condition is required."
+                },
+                status=status.HTTP_400_BAD_REQUEST
             )
+
+        if not root_cause:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Root cause / Diagnosis is required."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        update_fields = []
+
+        if issue_category:
+            issue_category_field = MaintenanceTicket._meta.get_field("issue_category")
+            allowed_categories = [
+                choice[0] for choice in issue_category_field.choices
+            ]
+
+            if issue_category not in allowed_categories:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid issue category.",
+                        "allowed_values": allowed_categories
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            ticket.issue_category = issue_category
+            update_fields.append("issue_category")
+
+        if priority:
+            priority_field = MaintenanceTicket._meta.get_field("priority")
+            allowed_priorities = [
+                choice[0] for choice in priority_field.choices
+            ]
+
+            if priority not in allowed_priorities:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid priority.",
+                        "allowed_values": allowed_priorities
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            ticket.priority = priority
+            update_fields.append("priority")
+
+        if update_fields:
+            ticket.save(update_fields=update_fields)
 
         details = (
-            f"Diagnosis: {diagnosis}\n"
-            f"Fault Description: {fault_description or ''}\n"
-            f"Root Cause: {root_cause or ''}\n"
-            f"Recommended Action: {recommended_action or ''}\n"
-            f"Remarks: {remarks}"
+            f"Observed Condition: {observed_condition}\n"
+            f"Root Cause / Diagnosis: {root_cause}\n"
+            f"Issue Category: {issue_category or ticket.issue_category or ''}\n"
+            f"Priority: {priority or ticket.priority or ''}\n"
+            f"Diagnosis Remarks: {diagnosis_remarks}"
         )
 
         update = _log_update(
@@ -765,7 +864,7 @@ class TicketDiagnosisAPIView(APIView):
             MaintenanceTicketUpdate.EventType.DIAGNOSIS_STARTED,
             "Diagnosis completed",
             request.user,
-            remarks=details,
+            remarks=details
         )
 
         images = save_ticket_images(
@@ -773,6 +872,7 @@ class TicketDiagnosisAPIView(APIView):
             request,
             request.user,
             MaintenanceTicketAttachment.DocumentType.DIAGNOSIS,
+            ticket_update=update
         )
 
         return Response(
@@ -782,9 +882,14 @@ class TicketDiagnosisAPIView(APIView):
                 "data": {
                     "diagnosis": MaintenanceTicketUpdateSerializer(update).data,
                     "images": images,
-                },
+                    "observed_condition": observed_condition,
+                    "root_cause": root_cause,
+                    "issue_category": ticket.issue_category,
+                    "priority": ticket.priority,
+                    "diagnosis_remarks": diagnosis_remarks
+                }
             },
-            status=status.HTTP_201_CREATED,
+            status=status.HTTP_201_CREATED
         )
 
 
@@ -801,7 +906,10 @@ class TicketWorkAPIView(APIView):
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
-                {"success": False, "message": "Ticket must be IN_PROGRESS before submitting work. Check in again if the ticket is unresolved."},
+                {
+                    "success": False,
+                    "message": "Ticket must be IN_PROGRESS before submitting work. Check in again if the ticket is unresolved.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -814,8 +922,8 @@ class TicketWorkAPIView(APIView):
             )
 
         work_type = (request.data.get("work_type") or "").upper()
-        work_description = request.data.get("work_description")
-        remarks = request.data.get("remarks", "")
+        work_description = (request.data.get("work_description") or "").strip()
+        remarks = (request.data.get("remarks") or "").strip()
 
         if work_type not in ["REPAIR", "REPLACEMENT"]:
             return Response(
@@ -853,6 +961,7 @@ class TicketWorkAPIView(APIView):
             f"{work_type} work submitted",
             request.user,
             remarks=details,
+            status_at_event=ticket.status,
         )
 
         images = save_ticket_images(
@@ -860,6 +969,7 @@ class TicketWorkAPIView(APIView):
             request,
             request.user,
             MaintenanceTicketAttachment.DocumentType.WORK,
+            ticket_update=update,
         )
 
         return Response(
@@ -874,7 +984,6 @@ class TicketWorkAPIView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-
 # =========================================================
 # Testing submission (assigned engineer only)
 # =========================================================
@@ -888,7 +997,10 @@ class TicketTestAPIView(APIView):
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
-                {"success": False, "message": "Ticket must be IN_PROGRESS before testing."},
+                {
+                    "success": False,
+                    "message": "Ticket must be IN_PROGRESS before testing.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -957,6 +1069,7 @@ class TicketTestAPIView(APIView):
             request,
             request.user,
             MaintenanceTicketAttachment.DocumentType.TEST,
+            ticket_update=update,
         )
 
         return Response(
@@ -997,7 +1110,10 @@ class TicketCompleteAPIView(APIView):
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
-                {"success": False, "message": "Ticket must be IN_PROGRESS and have a passed test before completion."},
+                {
+                    "success": False,
+                    "message": "Ticket must be IN_PROGRESS and have a passed test before completion.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1062,6 +1178,7 @@ class TicketCompleteAPIView(APIView):
             request,
             request.user,
             MaintenanceTicketAttachment.DocumentType.AFTER,
+            ticket_update=update,
         )
 
         return Response(
@@ -1174,7 +1291,10 @@ class TicketAddUpdateAPIView(APIView):
 
         if "status" in request.data:
             return Response(
-                {"success": False, "message": "Do not send status here. Status is updated automatically from the event type."},
+                {
+                    "success": False,
+                    "message": "Do not send status here. Status is updated automatically from the event type.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1183,14 +1303,20 @@ class TicketAddUpdateAPIView(APIView):
             MaintenanceTicketUpdate.EventType.CANCELLED,
         ) and isinstance(request.user, Engineer):
             return Response(
-                {"success": False, "message": "Only the company can review or cancel a ticket."},
+                {
+                    "success": False,
+                    "message": "Only the company can review or cancel a ticket.",
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
 
         if event_type == MaintenanceTicketUpdate.EventType.UNDER_REVIEW:
             if ticket.status != MaintenanceTicket.Status.RAISED:
                 return Response(
-                    {"success": False, "message": "Only a RAISED ticket can move to UNDER_REVIEW."},
+                    {
+                        "success": False,
+                        "message": "Only a RAISED ticket can move to UNDER_REVIEW.",
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             ticket.status = MaintenanceTicket.Status.UNDER_REVIEW
@@ -1202,7 +1328,10 @@ class TicketAddUpdateAPIView(APIView):
                 MaintenanceTicket.Status.CANCELLED,
             ):
                 return Response(
-                    {"success": False, "message": "This ticket is already in a terminal status."},
+                    {
+                        "success": False,
+                        "message": "This ticket is already in a terminal status.",
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             ticket.status = MaintenanceTicket.Status.CANCELLED
@@ -1225,6 +1354,7 @@ class TicketAddUpdateAPIView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 # =========================================================
 # Attachments
@@ -1251,6 +1381,7 @@ class TicketAttachmentListCreateAPIView(APIView):
 
     def post(self, request, pk):
         ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
+
         if isinstance(request.user, Engineer):
             uploaded_by = request.user.company
             uploaded_by_engineer = request.user
@@ -1259,8 +1390,6 @@ class TicketAttachmentListCreateAPIView(APIView):
             uploaded_by_engineer = None
 
         files = request.FILES.getlist("files") or request.FILES.getlist("file")
-        if not files and request.FILES.get("file"):
-            files = [request.FILES.get("file")]
 
         if not files:
             return Response(
@@ -1272,7 +1401,9 @@ class TicketAttachmentListCreateAPIView(APIView):
             request.data.get("document_type")
             or MaintenanceTicketAttachment.DocumentType.OTHER
         )
+
         valid_doc_types = dict(MaintenanceTicketAttachment.DocumentType.choices)
+
         if doc_type not in valid_doc_types:
             return Response(
                 {
@@ -1283,24 +1414,40 @@ class TicketAttachmentListCreateAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        created = []
-        for uploaded_file in files:
-            attachment = MaintenanceTicketAttachment.objects.create(
+        ticket_update_id = request.data.get("ticket_update_id")
+        ticket_update = None
+
+        if ticket_update_id:
+            ticket_update = get_object_or_404(
+                MaintenanceTicketUpdate,
+                pk=ticket_update_id,
                 ticket=ticket,
-                file=uploaded_file,
-                title=getattr(uploaded_file, "name", "") or "",
-                document_type=doc_type,
-                uploaded_by=uploaded_by,
-                uploaded_by_engineer=uploaded_by_engineer,
             )
-            created.append(attachment)
+
+        created = []
+
+        with transaction.atomic():
+            for uploaded_file in files:
+                attachment = MaintenanceTicketAttachment.objects.create(
+                    ticket=ticket,
+                    ticket_update=ticket_update,
+                    file=uploaded_file,
+                    title=getattr(uploaded_file, "name", "") or "",
+                    document_type=doc_type,
+                    uploaded_by=uploaded_by,
+                    uploaded_by_engineer=uploaded_by_engineer,
+                )
+
+                created.append(attachment)
 
         return Response(
             {
                 "success": True,
                 "message": f"{len(created)} attachment(s) uploaded.",
                 "data": MaintenanceTicketAttachmentSerializer(
-                    created, many=True, context={"request": request}
+                    created,
+                    many=True,
+                    context={"request": request},
                 ).data,
             },
             status=status.HTTP_201_CREATED,
@@ -1313,16 +1460,50 @@ class TicketAttachmentListCreateAPIView(APIView):
 class TicketSparePartListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_unit_codes(self, request, field_name):
+        if hasattr(request.data, "getlist"):
+            values = request.data.getlist(field_name)
+        else:
+            values = request.data.get(field_name, [])
+
+        if isinstance(values, str):
+            values = [values]
+
+        codes = []
+
+        for value in values:
+            codes.extend(
+                code.strip()
+                for code in str(value).split(",")
+                if code.strip()
+            )
+
+        return list(dict.fromkeys(codes))
+
     def get(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        qs = ticket.spare_parts.select_related(
-            "component",
-            "raw_material",
-            "from_warehouse",
-            "stock_movement",
-            "raw_material_stock_movement",
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True,
         )
+
+        qs = (
+            ticket.spare_parts
+            .select_related(
+                "component",
+                "raw_material",
+                "from_warehouse",
+                "stock_movement",
+                "raw_material_stock_movement",
+            )
+            .prefetch_related(
+                "component_serials",
+                "raw_material_units",
+            )
+        )
+
         serializer = TicketSparePartSerializer(qs, many=True)
+
         return Response(
             {
                 "success": True,
@@ -1333,17 +1514,430 @@ class TicketSparePartListCreateAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        serializer = TicketSparePartSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        spare = serializer.save(ticket=ticket)
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True,
+        )
+
+        company = get_company(request)
+
+        component_id = request.data.get("component")
+        raw_material_id = request.data.get("raw_material")
+        warehouse_id = request.data.get("from_warehouse")
+
+        part_name = request.data.get("part_name")
+        part_code = request.data.get("part_code")
+        remarks = request.data.get("remarks", "")
+
+        # ---------- Common validations ----------
+
+        if not warehouse_id:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Warehouse is mandatory.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if bool(component_id) == bool(raw_material_id):
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Provide either component or raw_material "
+                        "(exactly one)."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        warehouse = get_object_or_404(
+            Warehouse,
+            pk=warehouse_id,
+            company=company,
+        )
+
+        # =====================================================
+        # COMPONENT ISSUE
+        # =====================================================
+
+        if component_id:
+
+            try:
+                quantity = int(request.data.get("quantity", 1))
+
+                if quantity <= 0:
+                    raise ValueError
+
+            except (TypeError, ValueError):
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Quantity must be a positive integer.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            component = get_object_or_404(
+                Component,
+                pk=component_id,
+                company=company,
+            )
+
+            stock = (
+                ComponentWarehouseStock.objects
+                .select_for_update()
+                .filter(
+                    component=component,
+                    warehouse=warehouse,
+                )
+                .first()
+            )
+
+            available = stock.available_quantity if stock else 0
+
+            if not stock or available < quantity:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            f"Insufficient stock. Available: {available}, "
+                            f"requested: {quantity}."
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Get component serial numbers
+            serial_numbers = self.get_unit_codes(
+                request,
+                "serial_numbers",
+            )
+
+            if not serial_numbers:
+                serial_numbers = self.get_unit_codes(
+                    request,
+                    "serial_number",
+                )
+
+            if serial_numbers and len(serial_numbers) != quantity:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            f"Number of serials ({len(serial_numbers)}) "
+                            f"must match quantity ({quantity})."
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serial_queryset = (
+                ComponentSerial.objects
+                .select_for_update()
+                .filter(
+                    company=company,
+                    component=component,
+                    warehouse=warehouse,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                )
+            )
+
+            if serial_numbers:
+                serials = list(
+                    serial_queryset.filter(
+                        serial_number__in=serial_numbers
+                    )
+                )
+
+                found_serials = {
+                    serial.serial_number for serial in serials
+                }
+
+                invalid_serials = [
+                    number
+                    for number in serial_numbers
+                    if number not in found_serials
+                ]
+
+                if invalid_serials:
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                "Some serials are not AVAILABLE "
+                                "in the selected warehouse."
+                            ),
+                            "invalid_serial_numbers": invalid_serials,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            else:
+                serials = list(
+                    serial_queryset.order_by("id")[:quantity]
+                )
+
+                if len(serials) < quantity:
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                f"Not enough AVAILABLE serials. "
+                                f"Found: {len(serials)}, "
+                                f"requested: {quantity}."
+                            ),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            # Always create component stock movement
+            movement = ComponentStockMovement.objects.create(
+                company=company,
+                component=component,
+                movement_type=(
+                    ComponentStockMovement.MovementType.STOCK_OUT
+                ),
+                from_warehouse=warehouse,
+                to_warehouse=None,
+                quantity=quantity,
+                transaction_date=timezone.now(),
+                remarks=(
+                    f"Used in ticket {ticket.ticket_number}. "
+                    f"{remarks}"
+                ).strip(),
+            )
+
+            # Update component serial statuses
+            for serial in serials:
+                serial.status = ComponentSerial.Status.ISSUED
+                serial.stock_movement = movement
+
+            ComponentSerial.objects.bulk_update(
+                serials,
+                ["status", "stock_movement", "updated_at"],
+            )
+
+            # Create ticket spare part
+            spare = TicketSparePart.objects.create(
+                ticket=ticket,
+                component=component,
+                raw_material=None,
+                part_name=part_name or component.component_name,
+                part_code=part_code or component.component_code,
+                quantity=quantity,
+                from_warehouse=warehouse,
+                stock_movement=movement,
+                raw_material_stock_movement=None,
+                remarks=remarks,
+            )
+
+            spare.component_serials.set(serials)
+
+        # =====================================================
+        # RAW MATERIAL ISSUE
+        # =====================================================
+
+        else:
+
+            raw_material = get_object_or_404(
+                RawMaterial,
+                pk=raw_material_id,
+                company=company,
+            )
+
+            stock = (
+                RawMaterialWarehouseStock.objects
+                .select_for_update()
+                .filter(
+                    raw_material=raw_material,
+                    warehouse=warehouse,
+                )
+                .first()
+            )
+
+            if not stock:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Raw material stock not found.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Get raw material unit codes
+            unit_codes = self.get_unit_codes(
+                request,
+                "unit_codes",
+            )
+
+            if not unit_codes:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "At least one unit_code is required.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Lock and retrieve available raw material units
+            units = list(
+                RawMaterialUnit.objects
+                .select_for_update()
+                .filter(
+                    raw_material=raw_material,
+                    warehouse_stock=stock,
+                    status=RawMaterialUnit.Status.AVAILABLE,
+                    unit_code__in=unit_codes,
+                )
+                .order_by("id")
+            )
+
+            found_codes = {
+                unit.unit_code for unit in units
+            }
+
+            invalid_codes = [
+                code
+                for code in unit_codes
+                if code not in found_codes
+            ]
+
+            if invalid_codes:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            "Some raw material units are not AVAILABLE "
+                            "in the selected warehouse."
+                        ),
+                        "invalid_unit_codes": invalid_codes,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Calculate total quantity from selected units
+            issued_quantity = sum(
+                (unit.quantity for unit in units),
+                Decimal("0"),
+            )
+
+            if issued_quantity <= 0:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Issued quantity must be greater than zero.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            available = Decimal(
+                str(stock.available_quantity)
+            )
+
+            if issued_quantity > available:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            f"Insufficient stock. Available: {available}, "
+                            f"requested: {issued_quantity}."
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # Always create raw material stock movement
+            movement = RawMaterialStockMovement.objects.create(
+                company=company,
+                raw_material=raw_material,
+                movement_type=(
+                    RawMaterialStockMovement.MovementType.STOCK_OUT
+                ),
+                from_warehouse=warehouse,
+                to_warehouse=None,
+                quantity=issued_quantity,
+                transaction_date=timezone.now().date(),
+                remarks=(
+                    f"Used in ticket {ticket.ticket_number}. "
+                    f"{remarks}"
+                ).strip(),
+                status=RawMaterialStockMovement.Status.COMPLETED,
+            )
+
+            # Deduct raw material warehouse stock
+            stock.quantity = (
+                Decimal(str(stock.quantity)) - issued_quantity
+            )
+
+            if stock.reserved_quantity > stock.quantity:
+                stock.reserved_quantity = stock.quantity
+
+            stock.save(
+                update_fields=[
+                    "quantity",
+                    "reserved_quantity",
+                    "updated_at",
+                ]
+            )
+
+            # Update raw material unit statuses
+            for unit in units:
+                unit.status = RawMaterialUnit.Status.ISSUED
+
+            RawMaterialUnit.objects.bulk_update(
+                units,
+                ["status", "updated_at"],
+            )
+
+            # Create ticket spare part
+            spare = TicketSparePart.objects.create(
+                ticket=ticket,
+                component=None,
+                raw_material=raw_material,
+                part_name=part_name or raw_material.name,
+                part_code=part_code or raw_material.code,
+                quantity=issued_quantity,
+                from_warehouse=warehouse,
+                stock_movement=None,
+                raw_material_stock_movement=movement,
+                remarks=remarks,
+            )
+
+            spare.raw_material_units.set(units)
+
+        # =====================================================
+        # RESPONSE
+        # =====================================================
+
+        spare = (
+            TicketSparePart.objects
+            .select_related(
+                "component",
+                "raw_material",
+                "from_warehouse",
+                "stock_movement",
+                "raw_material_stock_movement",
+            )
+            .prefetch_related(
+                "component_serials",
+                "raw_material_units",
+            )
+            .get(pk=spare.pk)
+        )
+
         return Response(
             {
                 "success": True,
                 "message": "Spare part added successfully.",
                 "data": TicketSparePartSerializer(
-                    spare, context={"request": request}
+                    spare,
+                    context={"request": request},
                 ).data,
             },
             status=status.HTTP_201_CREATED,

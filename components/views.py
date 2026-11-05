@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.generics import ValidationError, get_object_or_404
 from rest_framework.parsers import MultiPartParser, FormParser
+from django.db.models import Exists, OuterRef, Prefetch
 
 from organizations.authentication import CustomJWTAuthentication
 from warehouses.models import Rack, Shelf, Warehouse, WarehouseDepartment
@@ -30,6 +31,15 @@ from .serializers import (
     ComponentWarehouseStockSerializer,
     ComponentStockMovementSerializer,
 )
+
+from organizations.models import Engineer
+
+
+def get_user_company(user):
+    if isinstance(user, Engineer):
+        return user.company
+
+    return user
 
 # ===============================================================
 # BASE API VIEW
@@ -450,19 +460,22 @@ class ComponentCreateAPIView(BaseAPIView):
 # ===============================================================
 
 
+
 class ComponentListAPIView(BaseAPIView):
 
     def get(self, request):
+        company = get_user_company(request.user)
 
         queryset = (
-            Component.objects.filter(company=request.user, is_active=True)
+            Component.objects.filter(
+                company=company,
+            )
             .select_related(
                 "company",
                 "category",
             )
             .prefetch_related(
                 "documents",
-                "warehouse_stocks",
             )
         )
 
@@ -479,16 +492,64 @@ class ComponentListAPIView(BaseAPIView):
         is_active = request.query_params.get("is_active")
 
         if is_active is not None:
-
             if is_active.lower() == "true":
                 queryset = queryset.filter(is_active=True)
-
             elif is_active.lower() == "false":
                 queryset = queryset.filter(is_active=False)
+        else:
+            queryset = queryset.filter(is_active=True)
+
+        warehouse_id = request.query_params.get("warehouse")
+
+        if warehouse_id:
+            try:
+                warehouse_id = int(warehouse_id)
+
+                if warehouse_id <= 0:
+                    raise ValueError
+
+            except (ValueError, TypeError):
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid warehouse ID.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            stock_queryset = ComponentWarehouseStock.objects.filter(
+                warehouse_id=warehouse_id,
+                warehouse__company=company,
+                is_active=True,
+            )
+
+            queryset = queryset.annotate(
+                has_warehouse_stock=Exists(
+                    ComponentWarehouseStock.objects.filter(
+                        component_id=OuterRef("pk"),
+                        warehouse_id=warehouse_id,
+                        warehouse__company=company,
+                        is_active=True,
+                    )
+                )
+            ).filter(
+                has_warehouse_stock=True
+            ).prefetch_related(
+                Prefetch(
+                    "warehouse_stocks",
+                    queryset=stock_queryset,
+                )
+            )
+
+        else:
+            queryset = queryset.prefetch_related(
+                "warehouse_stocks",
+            )
 
         search = request.query_params.get("search")
 
         if search:
+            search = search.strip()
 
             queryset = queryset.filter(
                 models.Q(component_name__icontains=search)
@@ -514,24 +575,17 @@ class ComponentListAPIView(BaseAPIView):
         ]
 
         if ordering:
+            valid_ordering_fields = [
+                field
+                for field in ordering.split(",")
+                if field.lstrip("-") in allowed_ordering_fields
+            ]
 
-            ordering_fields = ordering.split(",")
-
-            valid_ordering_fields = []
-
-            for field in ordering_fields:
-
-                field_name = field.lstrip("-")
-
-                if field_name in allowed_ordering_fields:
-                    valid_ordering_fields.append(field)
-
-            if valid_ordering_fields:
-                queryset = queryset.order_by(*valid_ordering_fields)
-
-            else:
-                queryset = queryset.order_by("component_name")
-
+            queryset = (
+                queryset.order_by(*valid_ordering_fields)
+                if valid_ordering_fields
+                else queryset.order_by("component_name")
+            )
         else:
             queryset = queryset.order_by("component_name")
 
@@ -3723,12 +3777,15 @@ class ComponentInternalTransferAPIView(BaseAPIView):
 # ===================================================
 #  COMPONENT SERIAL LIST
 # ===================================================
+
 class ComponentSerialListAPIView(BaseAPIView):
 
     def get(self, request):
+        company = get_user_company(request.user)
+
         serials = (
             ComponentSerial.objects.filter(
-                company=request.user,
+                company=company,
                 is_active=True,
             )
             .select_related(

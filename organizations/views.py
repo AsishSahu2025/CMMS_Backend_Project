@@ -16,7 +16,7 @@ from rest_framework.permissions import IsAuthenticated
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework.permissions import AllowAny
-
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
 # ==========================================================
 #                           HELPERS
@@ -70,6 +70,14 @@ def generate_engineer_password(name, phone):
         return "".join(secrets.choice(alphabet) for _ in range(10))
 
     return f"{name_part}{phone_part}"
+
+
+
+def get_user_company(user):
+    if isinstance(user, Engineer):
+        return user.company
+
+    return user
 
 
 # ==========================================================
@@ -685,23 +693,25 @@ class EngineerListCreateAPIView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-
 class EngineerDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request, pk):
+        company = get_user_company(request.user)
+
         engineer = get_object_or_404(
             Engineer.objects.select_related(
                 "company",
                 "service_provider",
             ),
             pk=pk,
-            company=request.user,
+            company=company,
         )
 
         serializer = EngineerSerializer(
             engineer,
-            context={"company": request.user},
+            context={"company": company, "request": request},
         )
 
         return Response(
@@ -712,3 +722,34 @@ class EngineerDetailAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+    def put(self, request, pk):
+        company = get_user_company(request.user)
+
+        engineer = get_object_or_404(
+            Engineer,
+            pk=pk,
+            company=company,
+        )
+
+        serializer = EngineerSerializer(
+            engineer,
+            data=request.data,
+            partial=True,
+            context={"company": company, "request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Engineer profile updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+        return self.put(request, pk)

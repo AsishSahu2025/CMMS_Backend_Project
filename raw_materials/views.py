@@ -50,16 +50,31 @@ import json
 from django.db.models import Prefetch, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
+from organizations.models import Engineer
 
 
+def get_user_company(user):
+    if isinstance(user, Engineer):
+        return user.company
+
+    return user
 
 class RawMaterialListCreateView(APIView):
+
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request):
+        company = get_user_company(request.user)
+
         queryset = RawMaterial.objects.filter(
-            company=request.user, is_active=True
+            company=company,
+            is_active=True,
         ).prefetch_related(
             "warehouse_stocks",
             "stock_movements",
@@ -69,6 +84,7 @@ class RawMaterialListCreateView(APIView):
         material_type = request.query_params.get("material_type")
         unit = request.query_params.get("unit")
         is_active = request.query_params.get("is_active")
+        material_status = request.query_params.get("status")
 
         if search:
             search = search.strip()
@@ -77,39 +93,61 @@ class RawMaterialListCreateView(APIView):
                 return Response(
                     {
                         "success": False,
-                        "message": ("Search value cannot exceed 100 characters."),
+                        "message": "Search value cannot exceed 100 characters.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if search:
-                queryset = queryset.filter(
-                    Q(name__icontains=search)
-                    | Q(code__icontains=search)
-                    | Q(material_type__icontains=search)
-                    | Q(grade__icontains=search)
-                    | Q(manufacturer__icontains=search)
-                    | Q(part_number__icontains=search)
-                    | Q(supplier__icontains=search)
-                )
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(material_type__icontains=search)
+                | Q(grade__icontains=search)
+                | Q(manufacturer__icontains=search)
+                | Q(part_number__icontains=search)
+                | Q(supplier__icontains=search)
+            )
 
         if is_active is not None:
             if is_active.lower() not in ["true", "false"]:
                 return Response(
                     {
                         "success": False,
-                        "message": ("Invalid is_active value. Use true or false."),
+                        "message": "Invalid is_active value. Use true or false.",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            queryset = queryset.filter(is_active=(is_active.lower() == "true"))
+            queryset = queryset.filter(
+                is_active=(is_active.lower() == "true")
+            )
 
         if material_type:
-            queryset = queryset.filter(material_type=material_type)
+            queryset = queryset.filter(
+                material_type__iexact=material_type
+            )
 
         if unit:
-            queryset = queryset.filter(unit=unit)
+            queryset = queryset.filter(unit__iexact=unit)
+
+        if material_status:
+            if material_status.upper() not in [
+                "AVAILABLE",
+                "RESERVED",
+                "ISSUED",
+                "DAMAGED",
+            ]:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid status value.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            queryset = queryset.filter(
+                units__status=material_status.upper()
+            ).distinct()
 
         serializer = RawMaterialSerializer(
             queryset,

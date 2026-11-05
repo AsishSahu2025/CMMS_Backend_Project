@@ -59,6 +59,8 @@ class ServiceProviderCreateSerializer(serializers.ModelSerializer):
 # =========================================================
 # Spare Parts
 # =========================================================
+
+
 class TicketSparePartSerializer(serializers.ModelSerializer):
     component_name = serializers.CharField(
         source="component.component_name",
@@ -102,8 +104,6 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
             "raw_material_name",
             "raw_material_code",
             "raw_material_units",
-            "part_name",
-            "part_code",
             "quantity",
             "from_warehouse",
             "warehouse_name",
@@ -133,6 +133,9 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
         }
 
     def get_component_serials(self, obj):
+        if not obj.component_id:
+            return None
+
         return [
             {
                 "id": serial.id,
@@ -144,6 +147,9 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
         ]
 
     def get_raw_material_units(self, obj):
+        if not obj.raw_material_id:
+            return None
+
         return [
             {
                 "id": unit.id,
@@ -153,7 +159,7 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
                 "unit_cost": str(unit.unit_cost),
                 "status": unit.status,
             }
-            for unit in obj.raw_material_units.all()
+            for unit in obj.raw_materials_units.all()
         ]
 
     def validate(self, attrs):
@@ -198,6 +204,25 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
 
         return attrs
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        if instance.component_id:
+            data.pop("raw_material", None)
+            data.pop("raw_material_name", None)
+            data.pop("raw_material_code", None)
+            data.pop("raw_material_units", None)
+            data.pop("raw_material_stock_movement", None)
+
+        elif instance.raw_material_id:
+            data.pop("component", None)
+            data.pop("component_name", None)
+            data.pop("component_code", None)
+            data.pop("component_serials", None)
+            data.pop("stock_movement", None)
+
+        return data
+
     
 # =========================================================
 # Ticket List
@@ -205,6 +230,7 @@ class TicketSparePartSerializer(serializers.ModelSerializer):
 
 class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     assigned_engineer_name = serializers.SerializerMethodField()
+    asset_image = serializers.SerializerMethodField()
 
     spare_parts = TicketSparePartSerializer(
         many=True,
@@ -222,6 +248,11 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
     engineer_assigned_at = serializers.DateTimeField(
         read_only=True,
         allow_null=True,
+    )
+    engineer_type_display = serializers.CharField(
+        source="get_engineer_type_display",
+        read_only=True,
+        default=None,
     )
     site_check_in_at = serializers.DateTimeField(
         read_only=True,
@@ -319,6 +350,8 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
             "raw_material_code",
             "batch_number",
 
+            "asset_image",         
+
             "priority",
             "priority_display",
             "status",
@@ -326,6 +359,8 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
 
             "assigned_engineer",
             "assigned_engineer_name",
+            "engineer_type",
+            "engineer_type_display",
             "service_provider",
             "service_provider_name",
 
@@ -347,6 +382,34 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
 
             "spare_parts",
         ]
+
+    def get_asset_image(self, obj):
+        request = self.context.get("request")
+
+        def build_absolute_url(file_field):
+            if not file_field:
+                return None
+            url = file_field.url
+            if request:
+                return request.build_absolute_uri(url)
+            return url
+
+        # Component image
+        if obj.component_id:
+            image_doc = (
+                obj.component.documents
+                .filter(document_type="IMAGE", is_active=True)
+                .order_by("-created_at")
+                .first()
+            )
+            if image_doc and image_doc.document:
+                return build_absolute_url(image_doc.document)
+
+        # Raw Material image
+        if obj.raw_material_id and obj.raw_material.photo:
+            return build_absolute_url(obj.raw_material.photo)
+
+        return None
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -837,7 +900,26 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
         return getattr(user, "email", str(user))
 
     def to_representation(self, instance):
+        request = self.context.get("request")
+
+        def build_absolute_url(file_field):
+            if not file_field:
+                return None
+            url = file_field.url
+            if request:
+                return request.build_absolute_uri(url)
+            return url
+
+        # ---------- Asset with Image ----------
         if instance.component_id:
+            image_doc = (
+                instance.component.documents
+                .filter(document_type="IMAGE", is_active=True)
+                .order_by("-created_at")
+                .first()
+            )
+            asset_image = build_absolute_url(image_doc.document) if image_doc else None
+
             asset = {
                 "type": "component",
                 "id": instance.component_id,
@@ -845,9 +927,12 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 "code": instance.component.component_code,
                 "serial_number": instance.serial_number,
                 "batch_number": instance.batch_number,
+                "image": asset_image,
             }
 
         elif instance.raw_material_id:
+            asset_image = build_absolute_url(instance.raw_material.photo)
+
             asset = {
                 "type": "raw_material",
                 "id": instance.raw_material_id,
@@ -855,37 +940,24 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 "code": instance.raw_material.code,
                 "serial_number": instance.serial_number,
                 "batch_number": instance.batch_number,
+                "image": asset_image,
             }
 
         else:
             asset = None
 
-        visits_qs = getattr(
-            instance,
-            "prefetched_visits",
-            None,
-        )
-
+        # ---------- Visits / Attachments / Spare Parts ----------
+        visits_qs = getattr(instance, "prefetched_visits", None)
         if visits_qs is None:
             visits_qs = instance.visits.all()
 
-        attachments_qs = getattr(
-            instance,
-            "prefetched_attachments",
-            None,
-        )
-
+        attachments_qs = getattr(instance, "prefetched_attachments", None)
         if attachments_qs is None:
             attachments_qs = instance.attachments.all()
 
         attachments = list(attachments_qs)
 
-        spare_parts_qs = getattr(
-            instance,
-            "prefetched_spare_parts",
-            None,
-        )
-
+        spare_parts_qs = getattr(instance, "prefetched_spare_parts", None)
         if spare_parts_qs is None:
             spare_parts_qs = (
                 instance.spare_parts.select_related(
@@ -928,18 +1000,9 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 "assignment_remarks": instance.assignment_remarks,
             },
             "dates": self._event_dates(instance),
-            "timeline": self._build_timeline(
-                instance,
-                attachments,
-            ),
-            "visits": TicketVisitSerializer(
-                visits_qs,
-                many=True,
-            ).data,
-            "spare_parts": TicketSparePartSerializer(
-                spare_parts_qs,
-                many=True,
-            ).data,
+            "timeline": self._build_timeline(instance, attachments),
+            "visits": TicketVisitSerializer(visits_qs, many=True).data,
+            "spare_parts": TicketSparePartSerializer(spare_parts_qs, many=True).data,
             "description": instance.description,
             "work_performed": instance.work_performed,
             "remarks": instance.remarks,
@@ -1171,61 +1234,87 @@ class TicketVisitSerializer(serializers.ModelSerializer):
 # =========================================================
 # Assign Engineer (supports In-house + Third-party)
 # =========================================================
+
 class AssignEngineerSerializer(serializers.Serializer):
     assigned_engineer = serializers.PrimaryKeyRelatedField(
         queryset=Engineer.objects.filter(is_active=True)
     )
-    engineer_type = serializers.ChoiceField(choices=Engineer.EngineerType.choices)
+    engineer_type = serializers.ChoiceField(
+        choices=Engineer.EngineerType.choices
+    )
     service_provider = serializers.PrimaryKeyRelatedField(
         queryset=ServiceProvider.objects.filter(is_active=True),
         required=False,
         allow_null=True,
     )
-    planned_visit_date = serializers.DateField(required=False, allow_null=True)
-    expected_resolution_date = serializers.DateField(required=False, allow_null=True)
-    assignment_remarks = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
+    planned_visit_date = serializers.DateField(
+        required=False,
+        allow_null=True,
     )
-    force = serializers.BooleanField(required=False, default=False)
+    expected_resolution_date = serializers.DateField(
+        required=False,
+        allow_null=True,
+    )
+    assignment_remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    force = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
 
     def validate(self, attrs):
         request = self.context["request"]
+
         engineer = attrs["assigned_engineer"]
         engineer_type = attrs["engineer_type"]
         service_provider = attrs.get("service_provider")
 
         if engineer.company_id != request.user.id:
-            raise serializers.ValidationError(
-                {"assigned_engineer": "Engineer does not belong to your company."}
-            )
+            raise serializers.ValidationError({
+                "assigned_engineer": "Engineer does not belong to your company."
+            })
 
         if engineer.engineer_type != engineer_type:
-            raise serializers.ValidationError(
-                {"engineer_type": "Engineer type does not match the selected engineer."}
-            )
+            raise serializers.ValidationError({
+                "engineer_type": "Engineer type does not match the selected engineer."
+            })
 
         if engineer_type == Engineer.EngineerType.IN_HOUSE:
             if service_provider:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Service provider is not required for an in-house engineer."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is not allowed for an in-house engineer."
+                })
+
             attrs["service_provider"] = None
 
-        if engineer_type == Engineer.EngineerType.THIRD_PARTY:
+        elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
+            ticket = self.context.get("ticket")
+
+            service_provider = (
+                service_provider
+                or (ticket.service_provider if ticket else None)
+                or engineer.service_provider
+            )
+
             if not service_provider:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Service provider is required for a third-party engineer."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider is required for a third-party engineer."
+                })
+
+            if service_provider.company_id != request.user.id:
+                raise serializers.ValidationError({
+                    "service_provider": "Service provider does not belong to your company."
+                })
+
             if engineer.service_provider_id != service_provider.id:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Selected service provider does not match the engineer."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": "Selected service provider does not match the engineer."
+                })
+
+            attrs["service_provider"] = service_provider
 
         return attrs
 

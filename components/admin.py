@@ -217,6 +217,7 @@ class ComponentWarehouseStockAdmin(admin.ModelAdmin):
 @admin.register(ComponentSerial)
 class ComponentSerialAdmin(admin.ModelAdmin):
     list_display = (
+        "id",
         "serial_number",
         "component",
         "warehouse",

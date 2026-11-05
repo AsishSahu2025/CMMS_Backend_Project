@@ -71,6 +71,7 @@ class CompanySerializer(serializers.ModelSerializer):
         return value
 
 
+
 class EngineerSerializer(serializers.ModelSerializer):
 
     service_provider = serializers.PrimaryKeyRelatedField(
@@ -93,6 +94,7 @@ class EngineerSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "password",
+            "profile_photo",
             "engineer_type",
             "service_provider",
             "is_active",

@@ -27,6 +27,15 @@ from .serializers import (
     ShelfSerializer,
 )
 
+from organizations.models import Engineer
+
+
+def get_user_company(user):
+    if isinstance(user, Engineer):
+        return user.company
+
+    return user
+
 
 # ==========================================================
 #                  WAREHOUSE TYPE LIST / CREATE
@@ -63,7 +72,6 @@ class WarehouseTypeListCreateView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    
     def post(self, request):
         serializer = WarehouseTypeSerializer(
             data=request.data,
@@ -110,7 +118,6 @@ class WarehouseTypeListCreateView(APIView):
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
-
 
 
 # ==========================================================
@@ -339,9 +346,11 @@ class WarehouseListCreateView(APIView):
     ]
 
     def get(self, request):
+        company = get_user_company(request.user)
+
         queryset = (
             Warehouse.objects.filter(
-                company=request.user,
+                company=company,
                 is_active=True,
             )
             .select_related("company", "warehouse_type")

@@ -38,6 +38,7 @@ class EngineerAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "name",
+        "profile_photo",
         "password",
         "engineer_type",
         "company",

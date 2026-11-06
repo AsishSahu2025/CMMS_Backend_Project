@@ -1,15 +1,16 @@
 from decimal import Decimal
+import json
 
 from django.db import transaction
 from django.db.models import Count, Q, OuterRef, Prefetch, Subquery
 from django.db.models.functions import TruncDate
 from django.utils import timezone
-from rest_framework import request, status
+from rest_framework import request, serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.generics import get_object_or_404
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
 from rest_framework.exceptions import PermissionDenied
 from components.models import (
     Component,
@@ -28,6 +29,8 @@ from warehouses.models import Warehouse
 from warehouses.models import Warehouse
 
 from .models import (
+    MaintenanceTestAttempt,
+    MaintenanceTestChecklist,
     MaintenanceTicket,
     MaintenanceTicketUpdate,
     MaintenanceTicketAttachment,
@@ -36,6 +39,7 @@ from .models import (
     TicketSparePart,
 )
 from .serializers import (
+    MaintenanceTestAttemptSerializer,
     MaintenanceTicketListSerializer,
     MaintenanceTicketSerializer,
     MaintenanceTicketCreateSerializer,
@@ -1067,17 +1071,46 @@ class TicketWorkAPIView(APIView):
 # =========================================================
 class TicketTestAPIView(APIView):
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def parse_json_list(self, value, field_name):
+        if value in [None, ""]:
+            return []
+
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                raise serializers.ValidationError({
+                    field_name: "Enter valid JSON."
+                })
+
+        if not isinstance(value, list):
+            raise serializers.ValidationError({
+                field_name: "Must be a JSON array."
+            })
+
+        if not all(isinstance(item, dict) for item in value):
+            raise serializers.ValidationError({
+                field_name: "Every item must be an object."
+            })
+
+        return value
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        company = company_for_log(request)
+
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True
+        )
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
                 {
                     "success": False,
                     "message": "Ticket must be IN_PROGRESS before testing.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -1087,102 +1120,308 @@ class TicketTestAPIView(APIView):
             MaintenanceTicketUpdate.EventType.REPLACE_IN_PROGRESS,
         ]
 
-        if not ticket.updates.filter(event_type__in=work_events).exists():
-            return Response(
-                {"success": False, "message": "Please submit Work first."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        test_procedure = request.data.get("test_procedure")
-        test_result = request.data.get("test_result")
-        test_status = (request.data.get("test_status") or "").upper()
-        remarks = request.data.get("remarks", "")
-
-        if not test_procedure or not test_result:
+        if not ticket.updates.filter(
+            event_type__in=work_events
+        ).exists():
             return Response(
                 {
                     "success": False,
-                    "message": "Test procedure and result are required.",
+                    "message": "Please submit Work first.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if test_status not in ["PASS", "FAIL"]:
+        test_status = str(
+            request.data.get("test_status", "")
+        ).strip().upper()
+
+        remarks = request.data.get("remarks", "")
+
+        if remarks is None:
+            remarks = ""
+
+        if not isinstance(remarks, str):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Test remarks must be text.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if test_status not in [
+            MaintenanceTestAttempt.TestStatus.PASS,
+            MaintenanceTestAttempt.TestStatus.FAIL,
+        ]:
             return Response(
                 {
                     "success": False,
                     "message": "Test status must be PASS or FAIL.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            checklist_data = self.parse_json_list(
+                request.data.get("checklist"),
+                "checklist"
+            )
+        except serializers.ValidationError as exc:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid checklist data.",
+                    "data": exc.detail,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not checklist_data:
+            return Response(
+                {
+                    "success": False,
+                    "message": "At least one checklist item is required.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        allowed_statuses = [
+            choice[0]
+            for choice in MaintenanceTestChecklist.ChecklistStatus.choices
+        ]
+
+        checklist_items = []
+
+        for index, item in enumerate(checklist_data):
+
+            item_name = str(
+                item.get("item_name", "")
+            ).strip()
+
+            item_status = str(
+                item.get("status", "")
+            ).strip().upper()
+
+            item_remarks = item.get("remarks", "")
+
+            if item_remarks is None:
+                item_remarks = ""
+
+            sort_order = item.get("sort_order", index + 1)
+
+            if not item_name:
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Checklist item {index + 1}: item_name is required.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if item_status not in allowed_statuses:
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Checklist item {index + 1}: invalid status.",
+                        "data": {
+                            "allowed_statuses": allowed_statuses
+                        },
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if item_status == MaintenanceTestChecklist.ChecklistStatus.PENDING:
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Complete checklist item '{item_name}' before submitting.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not isinstance(item_remarks, str):
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Invalid remarks for checklist item {index + 1}.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                sort_order = int(sort_order)
+            except (TypeError, ValueError):
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Invalid sort_order for checklist item {index + 1}.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            checklist_items.append({
+                "item_name": item_name,
+                "status": item_status,
+                "remarks": item_remarks,
+                "sort_order": sort_order,
+            })
+
+        has_not_ok = any(
+            item["status"] == MaintenanceTestChecklist.ChecklistStatus.NOT_OK
+            for item in checklist_items
+        )
+
+        if (
+            test_status == MaintenanceTestAttempt.TestStatus.PASS
+            and has_not_ok
+        ):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Test cannot PASS while any checklist item is NOT_OK.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not request.FILES:
+            return Response(
+                {
+                    "success": False,
+                    "message": "At least one test photo is required.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = request.user
+        company = company_for_log(request)
+
+        performed_by = None
+        performed_by_engineer = None
+
+        if hasattr(user, "engineer_type"):
+            performed_by_engineer = user
+        else:
+            performed_by = company
+
         event_type = (
             MaintenanceTicketUpdate.EventType.TEST_PASSED
-            if test_status == "PASS"
+            if test_status == MaintenanceTestAttempt.TestStatus.PASS
             else MaintenanceTicketUpdate.EventType.TEST_FAILED
         )
 
         details = (
             f"Test Status: {test_status}\n"
-            f"Test Procedure: {test_procedure}\n"
-            f"Test Result: {test_result}\n"
             f"Remarks: {remarks}"
         )
 
-        if test_status == "FAIL":
-            ticket.status = MaintenanceTicket.Status.UNRESOLVED
-            ticket.save(update_fields=["status", "updated_at"])
+        with transaction.atomic():
 
-        update = _log_update(
-            ticket,
-            event_type,
-            f"Testing {test_status}",
-            request.user,
-            remarks=details,
-            status_at_event=ticket.status,
-        )
+            attempt = MaintenanceTestAttempt.objects.create(
+                ticket=ticket,
+                test_status=test_status,
+                remarks=remarks,
+                performed_by=performed_by,
+                performed_by_engineer=performed_by_engineer,
+            )
 
-        images = save_ticket_images(
-            ticket,
-            request,
-            request.user,
-            MaintenanceTicketAttachment.DocumentType.TEST,
-            ticket_update=update,
-        )
+            MaintenanceTestChecklist.objects.bulk_create([
+                MaintenanceTestChecklist(
+                    test_attempt=attempt,
+                    item_name=item["item_name"],
+                    status=item["status"],
+                    remarks=item["remarks"],
+                    sort_order=item["sort_order"],
+                )
+                for item in checklist_items
+            ])
+
+            if test_status == MaintenanceTestAttempt.TestStatus.FAIL:
+                ticket.status = MaintenanceTicket.Status.UNRESOLVED
+
+                ticket.save(
+                    update_fields=["status", "updated_at"]
+                )
+
+            update = _log_update(
+                ticket,
+                event_type,
+                f"Testing {test_status}",
+                user,
+                remarks=details,
+                status_at_event=ticket.status,
+            )
+
+            images = save_ticket_images(
+                ticket,
+                request,
+                user,
+                MaintenanceTicketAttachment.DocumentType.TEST,
+                ticket_update=update,
+            )
+
+        attempt = MaintenanceTestAttempt.objects.prefetch_related(
+            "checklist_items"
+        ).get(pk=attempt.pk)
 
         return Response(
             {
                 "success": True,
                 "message": f"Testing {test_status.lower()} successfully recorded.",
                 "data": {
-                    "test": MaintenanceTicketUpdateSerializer(update).data,
+                    "test_attempt": MaintenanceTestAttemptSerializer(
+                        attempt
+                    ).data,
+                    "timeline": MaintenanceTicketUpdateSerializer(
+                        update
+                    ).data,
                     "images": images,
+                    "ticket_status": ticket.status,
                 },
             },
             status=status.HTTP_201_CREATED,
         )
-
 
 # ========================================================
 # Ticket completion (assigned engineer only)
 # ========================================================
 class TicketCompleteAPIView(APIView):
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        company = company_for_log(request)
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True
+        )
 
         if ticket.status == MaintenanceTicket.Status.RESOLVED:
             return Response(
-                {"success": False, "message": "This ticket is already resolved."},
+                {
+                    "success": False,
+                    "message": "This ticket is already resolved.",
+                    "data": None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if ticket.status == MaintenanceTicket.Status.CANCELLED:
             return Response(
-                {"success": False, "message": "Cancelled tickets cannot be completed."},
+                {
+                    "success": False,
+                    "message": "Cancelled tickets cannot be completed.",
+                    "data": None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1190,74 +1429,150 @@ class TicketCompleteAPIView(APIView):
             return Response(
                 {
                     "success": False,
-                    "message": "Ticket must be IN_PROGRESS and have a passed test before completion.",
+                    "message": "Ticket must be IN_PROGRESS before completion.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        latest_test = (
-            ticket.updates.filter(
-                event_type__in=[
-                    MaintenanceTicketUpdate.EventType.TEST_PASSED,
-                    MaintenanceTicketUpdate.EventType.TEST_FAILED,
-                ]
-            )
-            .order_by("-event_at", "-id")
-            .first()
-        )
-
-        if not latest_test:
-            return Response(
-                {"success": False, "message": "Please complete testing first."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if latest_test.event_type != MaintenanceTicketUpdate.EventType.TEST_PASSED:
+        if not request.FILES:
             return Response(
                 {
                     "success": False,
-                    "message": "Testing failed. Please perform the work and test again.",
+                    "message": "At least one completion image is required.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = ResolveTicketSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        latest_attempt = ticket.test_attempts.prefetch_related(
+            "checklist_items"
+        ).order_by("-created_at", "-id").first()
 
-        ticket.status = MaintenanceTicket.Status.RESOLVED
-        ticket.resolution_type = data["resolution_type"]
-        ticket.work_performed = data.get("work_performed") or ticket.work_performed
-        ticket.remarks = data.get("remarks") or ticket.remarks
-        ticket.completed_at = data.get("completed_at") or timezone.now()
+        if not latest_attempt:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Please complete testing first.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        ticket.save(
-            update_fields=[
-                "status",
-                "resolution_type",
-                "work_performed",
-                "remarks",
-                "completed_at",
-                "updated_at",
+        if latest_attempt.test_status != MaintenanceTestAttempt.TestStatus.PASS:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Testing failed. Please perform the required work and test again.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        checklist_items = latest_attempt.checklist_items.all()
+
+        if not checklist_items.exists():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Test checklist is missing.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        incomplete_items = checklist_items.filter(
+            status__in=[
+                MaintenanceTestChecklist.ChecklistStatus.PENDING,
+                MaintenanceTestChecklist.ChecklistStatus.NOT_OK,
             ]
         )
 
-        update = _log_update(
-            ticket,
-            MaintenanceTicketUpdate.EventType.RESOLVED,
-            "Maintenance completed",
-            request.user,
-            remarks=data.get("remarks") or data.get("work_performed") or "",
-            status_at_event=MaintenanceTicket.Status.RESOLVED,
+        if incomplete_items.exists():
+            return Response(
+                {
+                    "success": False,
+                    "message": "All checklist items must be completed successfully before resolving the ticket.",
+                    "data": {
+                        "incomplete_items": list(
+                            incomplete_items.values(
+                                "id",
+                                "item_name",
+                                "status"
+                            )
+                        )
+                    },
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ResolveTicketSerializer(
+            data=request.data,
+            context={"request": request}
         )
 
-        images = save_ticket_images(
-            ticket,
-            request,
-            request.user,
-            MaintenanceTicketAttachment.DocumentType.AFTER,
-            ticket_update=update,
-        )
+        if not serializer.is_valid():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid completion details.",
+                    "data": serializer.errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            ticket.status = MaintenanceTicket.Status.RESOLVED
+            ticket.resolution_type = data["resolution_type"]
+            ticket.work_performed = (
+                data.get("work_performed") or ticket.work_performed
+            )
+            ticket.remarks = (
+                data.get("remarks") or ticket.remarks
+            )
+            ticket.completed_at = (
+                data.get("completed_at") or timezone.now()
+            )
+
+            ticket.save(
+                update_fields=[
+                    "status",
+                    "resolution_type",
+                    "work_performed",
+                    "remarks",
+                    "completed_at",
+                    "updated_at",
+                ]
+            )
+
+            update = _log_update(
+                ticket,
+                MaintenanceTicketUpdate.EventType.RESOLVED,
+                "Maintenance completed",
+                request.user,
+                remarks=(
+                    data.get("remarks")
+                    or data.get("work_performed")
+                    or ""
+                ),
+                status_at_event=MaintenanceTicket.Status.RESOLVED,
+            )
+
+            images = save_ticket_images(
+                ticket,
+                request,
+                request.user,
+                MaintenanceTicketAttachment.DocumentType.AFTER,
+                ticket_update=update,
+            )
+
+        ticket.refresh_from_db()
+
+        latest_attempt = MaintenanceTestAttempt.objects.prefetch_related(
+            "checklist_items"
+        ).get(pk=latest_attempt.pk)
 
         return Response(
             {
@@ -1266,15 +1581,19 @@ class TicketCompleteAPIView(APIView):
                 "data": {
                     "ticket": MaintenanceTicketSerializer(
                         ticket,
-                        context={"request": request},
+                        context={"request": request}
                     ).data,
-                    "completion": MaintenanceTicketUpdateSerializer(update).data,
+                    "latest_test": MaintenanceTestAttemptSerializer(
+                        latest_attempt
+                    ).data,
+                    "completion": MaintenanceTicketUpdateSerializer(
+                        update
+                    ).data,
                     "images": images,
                 },
             },
             status=status.HTTP_200_OK,
         )
-
 
 # =========================================================
 # Visit check-out

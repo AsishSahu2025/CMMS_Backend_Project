@@ -1596,5 +1596,10 @@ class RawMaterialStockMovement(models.Model):
                 )
 
     def save(self, *args, **kwargs):
+        if not self.transaction_number:
+            self.transaction_number = (
+                f"RMS-{uuid.uuid4().hex[:16].upper()}"
+            )
+
         self.full_clean()
         super().save(*args, **kwargs)

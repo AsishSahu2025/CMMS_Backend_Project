@@ -3622,9 +3622,7 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         quantity = data.get("quantity")
         transaction_date = data.get("transaction_date")
 
-        to_department_id = data.get("destination_department") or data.get(
-            "to_department"
-        )
+        to_department_id = data.get("destination_department") or data.get("to_department")
         to_rack_id = data.get("destination_rack") or data.get("to_rack")
         to_shelf_id = data.get("destination_shelf") or data.get("to_shelf")
 
@@ -3673,30 +3671,40 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             )
 
         component = get_object_or_404(
-            Component, pk=component_id, company=request.user, is_active=True
+            Component,
+            pk=component_id,
+            company=request.user,
+            is_active=True
         )
+
         from_warehouse = get_object_or_404(
-            Warehouse, pk=from_warehouse_id, company=request.user
+            Warehouse,
+            pk=from_warehouse_id,
+            company=request.user
         )
+
         to_warehouse = get_object_or_404(
-            Warehouse, pk=to_warehouse_id, company=request.user
+            Warehouse,
+            pk=to_warehouse_id,
+            company=request.user
         )
 
         transfer_reference = (
             data.get("transfer_reference") or data.get("reference") or ""
         )
+
         remarks = data.get("remarks") or ""
         unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
 
-        from_department_id = data.get("source_department") or data.get(
-            "from_department"
-        )
+        from_department_id = data.get("source_department") or data.get("from_department")
         from_rack_id = data.get("source_rack") or data.get("from_rack")
         from_shelf_id = data.get("source_shelf") or data.get("from_shelf")
 
         serial_numbers = []
+
         if hasattr(data, "getlist"):
             serial_numbers = [s for s in data.getlist("serial_numbers") if s]
+
         if not serial_numbers:
             single = data.get("serial_number")
             if single:
@@ -3737,17 +3745,21 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         movement.save()
 
         to_stock = ComponentWarehouseStock.objects.filter(
-            component=component, warehouse=to_warehouse
+            component=component,
+            warehouse=to_warehouse
         ).first()
 
         if to_stock:
             to_stock.department_id = to_department_id
             to_stock.rack_id = to_rack_id
             to_stock.shelf_id = to_shelf_id
+
             update_fields = ["department", "rack", "shelf", "updated_at"]
+
             if unit and unit != to_stock.unit_of_measure:
                 to_stock.unit_of_measure = unit
                 update_fields.append("unit_of_measure")
+
             to_stock.save(update_fields=update_fields)
 
         ComponentSerial.objects.filter(
@@ -3759,6 +3771,12 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             shelf_id=to_shelf_id,
         )
 
+        transferred_serials = list(
+            ComponentSerial.objects.filter(
+                stock_movement=movement
+            ).values_list("serial_number", flat=True)
+        )
+
         return Response(
             {
                 "success": True,
@@ -3766,12 +3784,17 @@ class ComponentInternalTransferAPIView(BaseAPIView):
                     f"Successfully transferred {quantity} units "
                     f"from {from_warehouse.name} to {to_warehouse.name}."
                 ),
-                "data": ComponentStockMovementSerializer(
-                    movement, context={"request": request}
-                ).data,
+                "data": {
+                    **ComponentStockMovementSerializer(
+                        movement,
+                        context={"request": request}
+                    ).data,
+                    "serial_numbers": transferred_serials,
+                },
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 
 # ===================================================
@@ -4017,113 +4040,3 @@ class ComponentGoodsIssueAPIView(BaseAPIView):
             status=status.HTTP_201_CREATED,
         )
 
-
-# ===================================================
-#           RECENT WAREHOUSE TRANSACTIONS
-# ===================================================
-# class ComponentRecentTransactionsAPIView(BaseAPIView):
-
-#     def get(self, request):
-#         queryset = (
-#             ComponentStockMovement.objects.filter(company=request.user)
-#             .select_related(
-#                 "component",
-#                 "from_warehouse",
-#                 "to_warehouse",
-#                 "supplier",
-#             )
-#             .order_by("-transaction_date", "-id")
-#         )
-
-#         movement_type = request.query_params.get("movement_type")
-#         if movement_type:
-#             queryset = queryset.filter(movement_type__iexact=movement_type)
-
-#         component = request.query_params.get("component")
-#         if component:
-#             queryset = queryset.filter(component_id=component)
-
-#         warehouse = request.query_params.get("warehouse")
-#         if warehouse:
-#             queryset = queryset.filter(
-#                 models.Q(from_warehouse_id=warehouse) | models.Q(to_warehouse_id=warehouse)
-#             )
-
-#         search = request.query_params.get("search")
-#         if search:
-#             queryset = queryset.filter(
-#                 models.Q(component__component_name__icontains=search)
-#                 | models.Q(component__component_code__icontains=search)
-#                 | models.Q(batch_number__icontains=search)
-#                 | models.Q(invoice_number__icontains=search)
-#                 | models.Q(remarks__icontains=search)
-#             )
-
-#         limit = int(request.query_params.get("limit", 20))
-#         queryset = queryset[:limit]
-
-#         data = []
-#         for mov in queryset:
-
-#             if mov.movement_type == ComponentStockMovement.MovementType.STOCK_IN:
-#                 from_text = mov.supplier.name if mov.supplier else "Supplier"
-#             elif mov.from_warehouse:
-#                 from_text = mov.from_warehouse.name
-#             else:
-#                 from_text = "—"
-
-#             # Determine TO
-#             if mov.to_warehouse:
-#                 to_text = mov.to_warehouse.name
-#             elif mov.movement_type == ComponentStockMovement.MovementType.STOCK_OUT:
-#                 to_text = "Production / Issue"
-#             else:
-#                 to_text = "—"
-
-#             status_map = {
-#                 "STOCK_IN": "RECEIVED",
-#                 "STOCK_OUT": "COMPLETED",
-#                 "TRANSFER": "IN TRANSIT",
-#                 "RETURN": "RETURNED",
-#                 "ADJUSTMENT": "APPROVED",
-#             }
-#             status = status_map.get(mov.movement_type, mov.movement_type)
-
-#             type_map = {
-#                 "STOCK_IN": "INWARD",
-#                 "STOCK_OUT": "ISSUE",
-#                 "TRANSFER": "TRANSFER",
-#                 "RETURN": "RETURN",
-#                 "ADJUSTMENT": "ADJUSTMENT",
-#             }
-#             type_label = type_map.get(mov.movement_type, mov.movement_type)
-
-#             data.append(
-#                 {
-#                     "id": mov.id,
-#                     "date_time": mov.transaction_date,
-#                     "type": type_label,
-#                     "movement_type": mov.movement_type,
-#                     "item": mov.component.component_code,
-#                     "item_name": mov.component.component_name,
-#                     "description": mov.component.component_name,
-#                     "qty": mov.quantity,
-#                     "unit": "NOS",
-#                     "from": from_text,
-#                     "to": to_text,
-#                     "status": status,
-#                     "batch_number": mov.batch_number,
-#                     "invoice_number": mov.invoice_number,
-#                     "remarks": mov.remarks,
-#                 }
-#             )
-
-#         return Response(
-#             {
-#                 "success": True,
-#                 "message": "Recent warehouse transactions retrieved successfully.",
-#                 "count": len(data),
-#                 "data": data,
-#             },
-#             status=status.HTTP_200_OK,
-#         )

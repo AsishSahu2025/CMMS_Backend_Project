@@ -268,3 +268,67 @@ class ServiceProviderAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at",)
 
     list_per_page = 25
+
+
+from django.contrib import admin
+from .models import MaintenanceTestAttempt, MaintenanceTestChecklist
+
+
+class MaintenanceTestChecklistInline(admin.TabularInline):
+    model = MaintenanceTestChecklist
+    extra = 1
+    fields = ("item_name", "status", "remarks", "sort_order")
+    ordering = ("sort_order",)
+
+
+@admin.register(MaintenanceTestAttempt)
+class MaintenanceTestAttemptAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "ticket",
+        "test_status",
+        "performed_by",
+        "performed_by_engineer",
+        "created_at",
+    )
+
+    list_filter = (
+        "test_status",
+        "created_at",
+    )
+
+    search_fields = (
+        "ticket__ticket_number",
+        "test_procedure",
+        "test_result",
+        "performed_by__name",
+        "performed_by_engineer__name",
+    )
+
+    readonly_fields = ("created_at",)
+
+    inlines = [MaintenanceTestChecklistInline]
+
+    ordering = ("-created_at", "-id")
+
+
+@admin.register(MaintenanceTestChecklist)
+class MaintenanceTestChecklistAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "test_attempt",
+        "item_name",
+        "status",
+        "sort_order",
+    )
+
+    list_filter = (
+        "status",
+    )
+
+    search_fields = (
+        "item_name",
+        "test_attempt__ticket__ticket_number",
+    )
+
+    ordering = ("sort_order", "id")

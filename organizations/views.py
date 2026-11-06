@@ -2,21 +2,24 @@ import random
 import secrets
 import string
 
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
-from .models import Company, Engineer
-from .serializers import CompanySerializer, EngineerSerializer
-from .authentication import CustomJWTAuthentication
-from django.core.mail import send_mail
 from django.conf import settings
-from rest_framework.permissions import IsAuthenticated
+from django.core.mail import send_mail
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from rest_framework.permissions import AllowAny
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+
+from rest_framework import status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import AuthenticationFailed, TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .authentication import CustomJWTAuthentication
+from .models import Company, Engineer
+from .serializers import CompanySerializer, EngineerSerializer
+from datetime import timedelta
+from django.utils import timezone
 
 # ==========================================================
 #                           HELPERS
@@ -57,26 +60,9 @@ def get_tokens_for_engineer(engineer):
     }
 
 
-def generate_engineer_password(name, phone):
-    name_part = "".join((name or "").split())
-    phone_digits = "".join(ch for ch in (phone or "") if ch.isdigit())
-    phone_part = phone_digits[:4] if len(phone_digits) >= 4 else phone_digits
-
-    if not name_part and not phone_part:
-        import secrets
-        import string
-
-        alphabet = string.ascii_letters + string.digits
-        return "".join(secrets.choice(alphabet) for _ in range(10))
-
-    return f"{name_part}{phone_part}"
-
-
-
 def get_user_company(user):
     if isinstance(user, Engineer):
         return user.company
-
     return user
 
 
@@ -86,6 +72,8 @@ def get_user_company(user):
 
 
 class CompanyRegisterView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
     def post(self, request):
         serializer = CompanySerializer(data=request.data)
@@ -108,6 +96,8 @@ class CompanyRegisterView(APIView):
 
 
 class CompanyLoginView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
     def post(self, request):
         phone = request.data.get("phone")
@@ -172,6 +162,7 @@ class CompanyLoginView(APIView):
 # ==========================================================
 #                       ENGINEER LOGIN
 # ==========================================================
+
 
 class EngineerLoginView(APIView):
     permission_classes = [AllowAny]
@@ -257,9 +248,12 @@ class EngineerLoginView(APIView):
             status=status.HTTP_200_OK,
         )
 
+
 # ==========================================================
 #                      ENGINEER LOGOUT
-# =========================================================
+# ==========================================================
+
+
 class EngineerLogoutView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -290,6 +284,16 @@ class EngineerLogoutView(APIView):
                     status=status.HTTP_401_UNAUTHORIZED,
                 )
 
+            if not token.get("engineer_id") or not token.get("company_id"):
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid engineer refresh token payload.",
+                        "data": None,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
             token.blacklist()
 
             return Response(
@@ -311,9 +315,12 @@ class EngineerLogoutView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+
 # =============================================================
 #                       ENGINEER REFRESH TOKEN
 # =============================================================
+
+
 class EngineerRefreshTokenView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -394,12 +401,15 @@ class EngineerRefreshTokenView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+
 # ===============================================================
-#                       REFRESH ACCESS TOKEN
+#                       COMPANY REFRESH ACCESS TOKEN
 # ===============================================================
 
 
 class CompanyRefreshTokenView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
     def post(self, request):
         refresh_token = request.data.get("refresh")
@@ -415,6 +425,16 @@ class CompanyRefreshTokenView(APIView):
 
         try:
             refresh = RefreshToken(refresh_token)
+
+            if refresh.get("user_type") != "company":
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid company refresh token.",
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
             company_id = refresh.get("company_id")
 
             if not company_id:
@@ -462,8 +482,18 @@ class CompanyRefreshTokenView(APIView):
 
 class CompanyProfileView(APIView):
     authentication_classes = [CustomJWTAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        if isinstance(request.user, Engineer):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only company can access this profile.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = CompanySerializer(request.user)
         return Response(
             {
@@ -481,19 +511,60 @@ class CompanyProfileView(APIView):
 
 class CompanyLogoutView(APIView):
     authentication_classes = [CustomJWTAuthentication]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        if isinstance(request.user, Engineer):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only company can use this logout endpoint.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        refresh_token = request.data.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Refresh token is required.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         try:
-            refresh_token = request.data["refresh"]
             token = RefreshToken(refresh_token)
+
+            if token.get("user_type") != "company":
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid company refresh token.",
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            if token.get("company_id") != request.user.id:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Refresh token does not belong to this company.",
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
             token.blacklist()
+
             return Response(
                 {"success": True, "message": "Logout successful."},
                 status=status.HTTP_200_OK,
             )
-        except Exception:
+
+        except TokenError:
             return Response(
-                {"success": False, "message": "Invalid refresh token."},
+                {"success": False, "message": "Invalid or expired refresh token."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -504,6 +575,8 @@ class CompanyLogoutView(APIView):
 
 
 class ForgotPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
     def post(self, request):
         email = request.data.get("email")
@@ -514,26 +587,29 @@ class ForgotPasswordView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        company = Company.objects.filter(email=email).first()
-        if not company:
-            return Response(
-                {"success": False, "message": "Company not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        email = email.strip().lower()
+        company = Company.objects.filter(email__iexact=email).first()
 
-        otp = str(random.randint(100000, 999999))
-        company.reset_otp = otp
-        company.save()
+        if company:
+            otp = str(random.randint(100000, 999999))
+            company.reset_otp = otp
+            company.save(update_fields=["reset_otp"])
 
-        send_mail(
-            subject="Password Reset OTP",
-            message=f"Your password reset OTP is {otp}.",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[company.email],
-        )
+            try:
+                send_mail(
+                    subject="Password Reset OTP",
+                    message=f"Your password reset OTP is {otp}.",
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[company.email],
+                )
+            except Exception:
+                pass
 
         return Response(
-            {"success": True, "message": "OTP sent successfully."},
+            {
+                "success": True,
+                "message": "If the email exists, an OTP has been sent.",
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -544,6 +620,8 @@ class ForgotPasswordView(APIView):
 
 
 class ResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
     def post(self, request):
         email = request.data.get("email")
@@ -577,21 +655,24 @@ class ResetPasswordView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        company = Company.objects.filter(email=email).first()
+        email = email.strip().lower()
+        company = Company.objects.filter(email__iexact=email).first()
+
         if not company:
             return Response(
-                {"success": False, "message": "Company not found"},
+                {"success": False, "message": "Invalid email or OTP."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if company.reset_otp != otp:
+
+        if not company.reset_otp or company.reset_otp != otp:
             return Response(
-                {"success": False, "message": "Invalid OTP."},
+                {"success": False, "message": "Invalid email or OTP."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         company.password = new_password
         company.reset_otp = None
-        company.save()
+        company.save(update_fields=["password", "reset_otp"])
 
         return Response(
             {"success": True, "message": "Password reset successfully."},
@@ -608,8 +689,20 @@ class EngineerListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        # Only company can list engineers
+        if isinstance(request.user, Engineer):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only company can list engineers.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        company = get_user_company(request.user)
+
         qs = (
-            Engineer.objects.filter(company=request.user)
+            Engineer.objects.filter(company=company)
             .select_related("company", "service_provider")
             .order_by("-created_at")
         )
@@ -650,7 +743,7 @@ class EngineerListCreateAPIView(APIView):
         serializer = EngineerSerializer(
             qs,
             many=True,
-            context={"company": request.user},
+            context={"company": company, "request": request},
         )
 
         return Response(
@@ -664,21 +757,34 @@ class EngineerListCreateAPIView(APIView):
         )
 
     def post(self, request):
+        # Only company can create engineers
+        if isinstance(request.user, Engineer):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only company can create engineers.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        company = get_user_company(request.user)
+
         data = (
-            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+            request.data.copy()
+            if hasattr(request.data, "copy")
+            else dict(request.data)
         )
 
-        name = data.get("name") or ""
-        phone = data.get("phone") or ""
-        plain_password = generate_engineer_password(name, phone)
+        # Use secure random password
+        plain_password = generate_plain_password()
         data["password"] = plain_password
 
         serializer = EngineerSerializer(
             data=data,
-            context={"company": request.user},
+            context={"company": company, "request": request},
         )
         serializer.is_valid(raise_exception=True)
-        engineer = serializer.save(company=request.user)
+        engineer = serializer.save(company=company)
 
         return Response(
             {
@@ -686,12 +792,13 @@ class EngineerListCreateAPIView(APIView):
                 "message": "Engineer added successfully.",
                 "data": EngineerSerializer(
                     engineer,
-                    context={"company": request.user},
+                    context={"company": company, "request": request},
                 ).data,
                 "generated_password": plain_password,
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 class EngineerDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -726,6 +833,15 @@ class EngineerDetailAPIView(APIView):
     def put(self, request, pk):
         company = get_user_company(request.user)
 
+        if isinstance(request.user, Engineer) and request.user.id != pk:
+            return Response(
+                {
+                    "success": False,
+                    "message": "You can only update your own profile.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         engineer = get_object_or_404(
             Engineer,
             pk=pk,
@@ -753,3 +869,337 @@ class EngineerDetailAPIView(APIView):
 
     def patch(self, request, pk):
         return self.put(request, pk)
+
+class EngineerForgotPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        email = request.data.get("email")
+
+        if not email:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Email is required.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = email.strip().lower()
+
+        engineer = Engineer.objects.filter(
+            email__iexact=email,
+            is_active=True
+        ).order_by("-id").first()
+
+        if engineer:
+            otp = str(random.randint(100000, 999999))
+
+            engineer.reset_otp = otp
+            engineer.reset_otp_created_at = timezone.now()
+            engineer.save(
+                update_fields=[
+                    "reset_otp",
+                    "reset_otp_created_at"
+                ]
+            )
+
+            try:
+                send_mail(
+                    subject="Engineer Password Reset OTP",
+                    message=(
+                        f"Hello {engineer.name},\n\n"
+                        f"Your password reset OTP is: {otp}\n\n"
+                        "This OTP is valid for 10 minutes."
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[engineer.email],
+                    fail_silently=False
+                )
+            except Exception:
+                pass
+
+        return Response(
+            {
+                "success": True,
+                "message": "If the email exists, an OTP has been sent.",
+                "data": None
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class EngineerResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        email = request.data.get("email")
+        otp = request.data.get("otp")
+        new_password = request.data.get("new_password")
+        confirm_password = request.data.get("confirm_password")
+
+        if not all([email, otp, new_password, confirm_password]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Email, OTP, new password and confirm password are required.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {
+                    "success": False,
+                    "message": "New password and confirm password do not match.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = email.strip().lower()
+
+        engineer = Engineer.objects.filter(
+            email__iexact=email,
+            is_active=True
+        ).order_by("-id").first()
+
+        if not engineer or not engineer.reset_otp:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid email or OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if engineer.reset_otp != str(otp).strip():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not engineer.reset_otp_created_at:
+            return Response(
+                {
+                    "success": False,
+                    "message": "OTP is invalid. Please request a new OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if timezone.now() > engineer.reset_otp_created_at + timedelta(minutes=10):
+            engineer.reset_otp = None
+            engineer.reset_otp_created_at = None
+            engineer.save(
+                update_fields=[
+                    "reset_otp",
+                    "reset_otp_created_at"
+                ]
+            )
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "OTP has expired. Please request a new OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        engineer.password = new_password
+        engineer.reset_otp = None
+        engineer.reset_otp_created_at = None
+        engineer.save(
+            update_fields=[
+                "password",
+                "reset_otp",
+                "reset_otp_created_at"
+            ]
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Engineer password reset successfully.",
+                "data": None
+            },
+            status=status.HTTP_200_OK
+        )
+
+class EngineerForgotPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        email = request.data.get("email")
+
+        if not email:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Email is required.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = email.strip().lower()
+
+        engineer = Engineer.objects.filter(
+            email__iexact=email,
+            is_active=True
+        ).order_by("-id").first()
+
+        if engineer:
+            otp = str(random.randint(100000, 999999))
+
+            engineer.reset_otp = otp
+            engineer.reset_otp_created_at = timezone.now()
+            engineer.save(
+                update_fields=[
+                    "reset_otp",
+                    "reset_otp_created_at"
+                ]
+            )
+
+            try:
+                send_mail(
+                    subject="Engineer Password Reset OTP",
+                    message=(
+                        f"Hello {engineer.name},\n\n"
+                        f"Your password reset OTP is: {otp}\n\n"
+                        "This OTP is valid for 10 minutes."
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[engineer.email],
+                    fail_silently=False
+                )
+            except Exception:
+                pass
+
+        return Response(
+            {
+                "success": True,
+                "message": "If the email exists, an OTP has been sent.",
+                "data": None
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class EngineerResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        email = request.data.get("email")
+        otp = request.data.get("otp")
+        new_password = request.data.get("new_password")
+        confirm_password = request.data.get("confirm_password")
+
+        if not all([email, otp, new_password, confirm_password]):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Email, OTP, new password and confirm password are required.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if new_password != confirm_password:
+            return Response(
+                {
+                    "success": False,
+                    "message": "New password and confirm password do not match.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = email.strip().lower()
+
+        engineer = Engineer.objects.filter(
+            email__iexact=email,
+            is_active=True
+        ).order_by("-id").first()
+
+        if not engineer or not engineer.reset_otp:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid email or OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if engineer.reset_otp != str(otp).strip():
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not engineer.reset_otp_created_at:
+            return Response(
+                {
+                    "success": False,
+                    "message": "OTP is invalid. Please request a new OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if timezone.now() > engineer.reset_otp_created_at + timedelta(minutes=10):
+            engineer.reset_otp = None
+            engineer.reset_otp_created_at = None
+            engineer.save(
+                update_fields=[
+                    "reset_otp",
+                    "reset_otp_created_at"
+                ]
+            )
+
+            return Response(
+                {
+                    "success": False,
+                    "message": "OTP has expired. Please request a new OTP.",
+                    "data": None
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        engineer.password = new_password
+        engineer.reset_otp = None
+        engineer.reset_otp_created_at = None
+        engineer.save(
+            update_fields=[
+                "password",
+                "reset_otp",
+                "reset_otp_created_at"
+            ]
+        )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Engineer password reset successfully.",
+                "data": None
+            },
+            status=status.HTTP_200_OK
+        )

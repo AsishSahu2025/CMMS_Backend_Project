@@ -86,6 +86,8 @@ class EngineerSerializer(serializers.ModelSerializer):
         allow_blank=True,
     )
 
+    profile_photo_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Engineer
         fields = [
@@ -94,7 +96,8 @@ class EngineerSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "password",
-            "profile_photo",
+            "profile_photo",      
+            "profile_photo_url",    
             "engineer_type",
             "service_provider",
             "is_active",
@@ -102,7 +105,19 @@ class EngineerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at"]
 
+    def get_profile_photo_url(self, obj):
+        request = self.context.get("request")
+        if obj.profile_photo:
+            url = obj.profile_photo.url
+            if request:
+                return request.build_absolute_uri(url)
+            return url
+        return None
+
     def validate_phone(self, value):
+        if not value:
+            return value
+
         company = self.context["company"]
 
         qs = Engineer.objects.filter(

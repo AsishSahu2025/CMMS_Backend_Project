@@ -5,6 +5,8 @@ from raw_materials.models import RawMaterialUnit
 from organizations.models import Engineer
 
 from .models import (
+    MaintenanceTestAttempt,
+    MaintenanceTestChecklist,
     MaintenanceTicket,
     MaintenanceTicketUpdate,
     MaintenanceTicketAttachment,
@@ -1380,3 +1382,84 @@ class ServiceProviderSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["id", "company", "created_at"]
+
+
+class MaintenanceTestChecklistSerializer(serializers.ModelSerializer):
+
+    status_display = serializers.CharField(
+        source="get_status_display",
+        read_only=True
+    )
+
+    class Meta:
+        model = MaintenanceTestChecklist
+        fields = [
+            "id",
+            "item_name",
+            "status",
+            "status_display",
+            "remarks",
+            "sort_order",
+        ]
+
+
+class MaintenanceTestAttemptSerializer(serializers.ModelSerializer):
+
+    checklist_items = MaintenanceTestChecklistSerializer(
+        many=True,
+        read_only=True
+    )
+
+    total_checklist_items = serializers.SerializerMethodField()
+    completed_checklist_items = serializers.SerializerMethodField()
+    completion_percentage = serializers.SerializerMethodField()
+    tested_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MaintenanceTestAttempt
+        fields = [
+            "id",
+            "ticket",
+            "test_status",
+            "remarks",
+            "performed_by",
+            "performed_by_engineer",
+            "tested_by_name",
+            "total_checklist_items",
+            "completed_checklist_items",
+            "completion_percentage",
+            "checklist_items",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_total_checklist_items(self, obj):
+        return obj.checklist_items.count()
+
+    def get_completed_checklist_items(self, obj):
+        return obj.checklist_items.filter(
+            status__in=[
+                MaintenanceTestChecklist.ChecklistStatus.OK,
+                MaintenanceTestChecklist.ChecklistStatus.DONE,
+                MaintenanceTestChecklist.ChecklistStatus.NA,
+            ]
+        ).count()
+
+    def get_completion_percentage(self, obj):
+        total = obj.checklist_items.count()
+
+        if total == 0:
+            return 0
+
+        completed = self.get_completed_checklist_items(obj)
+
+        return round((completed / total) * 100, 2)
+
+    def get_tested_by_name(self, obj):
+        if obj.performed_by_engineer:
+            return obj.performed_by_engineer.name
+
+        if obj.performed_by:
+            return obj.performed_by.company_name
+
+        return None

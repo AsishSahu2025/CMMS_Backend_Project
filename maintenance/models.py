@@ -303,3 +303,65 @@ class ServiceProvider(models.Model):
     def __str__(self):
         return self.name
 
+
+
+class MaintenanceTestAttempt(models.Model):
+
+    class TestStatus(models.TextChoices):
+        PASS = "PASS", "Passed"
+        FAIL = "FAIL", "Failed"
+
+    ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE,related_name="test_attempts",)
+    test_status = models.CharField(max_length=10, choices=TestStatus.choices)
+    remarks = models.TextField(blank=True, null=True)
+    performed_by = models.ForeignKey(
+        "organizations.Company",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_test_attempts",
+    )
+    performed_by_engineer = models.ForeignKey(
+        Engineer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_test_attempts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "maintenance_test_attempts"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["ticket", "created_at"]),
+            models.Index(fields=["test_status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.ticket.ticket_number} - {self.test_status}"
+
+
+class MaintenanceTestChecklist(models.Model):
+
+    class ChecklistStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        OK = "OK", "OK"
+        DONE = "DONE", "Done"
+        NOT_OK = "NOT_OK", "Not OK"
+        NA = "NA", "Not Applicable"
+
+    test_attempt = models.ForeignKey(MaintenanceTestAttempt, on_delete=models.CASCADE, related_name="checklist_items",)
+    item_name = models.CharField(max_length=255)
+    status = models.CharField(max_length=20, choices=ChecklistStatus.choices, default=ChecklistStatus.PENDING,)
+    remarks = models.TextField(blank=True, null=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "maintenance_test_checklists"
+        ordering = ["sort_order", "id"]
+
+    def __str__(self):
+        return f"{self.item_name} - {self.status}"
+
+

@@ -85,6 +85,7 @@ class RawMaterialListCreateView(APIView):
         unit = request.query_params.get("unit")
         is_active = request.query_params.get("is_active")
         material_status = request.query_params.get("status")
+        warehouse_id = request.query_params.get("warehouse")
 
         if search:
             search = search.strip()
@@ -128,7 +129,23 @@ class RawMaterialListCreateView(APIView):
             )
 
         if unit:
-            queryset = queryset.filter(unit__iexact=unit)
+            queryset = queryset.filter(
+                unit__iexact=unit
+            )
+
+        if warehouse_id:
+            if not warehouse_id.isdigit() or int(warehouse_id) <= 0:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid warehouse ID.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            queryset = queryset.filter(
+                warehouse_stocks__warehouse_id=int(warehouse_id)
+            )
 
         if material_status:
             if material_status.upper() not in [
@@ -147,7 +164,9 @@ class RawMaterialListCreateView(APIView):
 
             queryset = queryset.filter(
                 units__status=material_status.upper()
-            ).distinct()
+            )
+
+        queryset = queryset.distinct()
 
         serializer = RawMaterialSerializer(
             queryset,
@@ -182,8 +201,6 @@ class RawMaterialListCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Only creates the master material. No stock, units,
-        # warehouse locations or stock movements are created here.
         raw_material = serializer.save(company=request.user)
 
         response_serializer = RawMaterialSerializer(
@@ -232,7 +249,6 @@ class RawMaterialDetailView(APIView):
             context={"request": request},
         )
 
-        # Use the existing prefetched warehouse stock records.
         warehouse_stocks = list(raw_material.warehouse_stocks.all())
 
         total_stock = sum(stock.quantity for stock in warehouse_stocks)
@@ -241,10 +257,8 @@ class RawMaterialDetailView(APIView):
 
         available_stock = total_stock - reserved_stock
 
-        # Keep the existing serialized fields unchanged.
         data = dict(serializer.data)
 
-        # Add summary inside data.
         data["summary"] = {
             "total_stock": total_stock,
             "warehouse_count": len(warehouse_stocks),
@@ -252,7 +266,6 @@ class RawMaterialDetailView(APIView):
             "reserved_quantity": reserved_stock,
         }
 
-        # Fetch the five most recent receipts for this raw material.
         receipts = raw_material.receipts.select_related(
             "warehouse_stock", "warehouse_stock__warehouse"
         ).order_by("-created_at")[:5]
@@ -307,11 +320,9 @@ class RawMaterialDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # Separate master data from warehouse stock data.
         data = request.data.copy()
         warehouse_stocks = data.pop("warehouse_stocks", None)
 
-        # Validate and update only RawMaterial fields.
         serializer = RawMaterialSerializer(
             raw_material,
             data=data,
@@ -336,12 +347,10 @@ class RawMaterialDetailView(APIView):
                 old_photo_name = old_photo.name if old_photo else None
                 old_photo_storage = old_photo.storage if old_photo else None
 
-                # Save the updated material, including the new photo if provided.
                 raw_material = serializer.save()
 
                 new_photo_name = raw_material.photo.name if raw_material.photo else None
 
-                # Delete the old photo only when a different photo was uploaded.
                 if (
                     old_photo_name
                     and new_photo_name
@@ -353,7 +362,6 @@ class RawMaterialDetailView(APIView):
                         )
                     )
 
-                # If warehouse_stocks was not sent, leave stock unchanged.
                 warehouse_stocks = request.data.get("warehouse_stocks", None)
 
                 if isinstance(warehouse_stocks, str):
@@ -2638,26 +2646,40 @@ class RawMaterialUnitListView(APIView):
     pagination_class = RawMaterialUnitPagination
 
     def get(self, request):
+        company = get_user_company(request.user)
+
         raw_material = request.query_params.get("raw_material")
-        warehouse = request.query_params.get("warehouse") 
+        warehouse = request.query_params.get("warehouse")
 
         if not raw_material:
             return Response(
                 {
                     "success": False,
                     "message": "Raw material ID is required.",
+                    "data": None,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not raw_material.isdigit() or int(raw_material) <= 0:
+            return Response(
+                {
+                    "success": False,
+                    "message": "Invalid raw material ID.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not RawMaterial.objects.filter(
             id=raw_material,
-            company=request.user,
+            company=company,
         ).exists():
             return Response(
                 {
                     "success": False,
                     "message": "Invalid raw material.",
+                    "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -2665,7 +2687,7 @@ class RawMaterialUnitListView(APIView):
         queryset = (
             RawMaterialUnit.objects.filter(
                 raw_material_id=raw_material,
-                raw_material__company=request.user,
+                raw_material__company=company,
             )
             .select_related(
                 "raw_material",
@@ -2679,10 +2701,19 @@ class RawMaterialUnitListView(APIView):
             .order_by("-created_at")
         )
 
-        # Apply warehouse filter only when provided.
         if warehouse:
+            if not warehouse.isdigit() or int(warehouse) <= 0:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Invalid warehouse ID.",
+                        "data": None,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             queryset = queryset.filter(
-                warehouse_stock__warehouse_id=warehouse
+                warehouse_stock__warehouse_id=int(warehouse)
             )
 
         serializer = RawMaterialUnitSerializer(
@@ -2695,9 +2726,9 @@ class RawMaterialUnitListView(APIView):
                 "success": True,
                 "message": "Raw material units retrieved successfully.",
                 "data": serializer.data,
-            }
+            },
+            status=status.HTTP_200_OK,
         )
-
 
 
 

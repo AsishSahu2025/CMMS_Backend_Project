@@ -1235,16 +1235,6 @@ class TicketTestAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if item_status == MaintenanceTestChecklist.ChecklistStatus.PENDING:
-                return Response(
-                    {
-                        "success": False,
-                        "message": f"Complete checklist item '{item_name}' before submitting.",
-                        "data": None,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
             if not isinstance(item_remarks, str):
                 return Response(
                     {
@@ -1274,19 +1264,19 @@ class TicketTestAPIView(APIView):
                 "sort_order": sort_order,
             })
 
-        has_not_ok = any(
-            item["status"] == MaintenanceTestChecklist.ChecklistStatus.NOT_OK
+        has_failed = any(
+            item["status"] == MaintenanceTestChecklist.ChecklistStatus.FAILED
             for item in checklist_items
         )
 
         if (
             test_status == MaintenanceTestAttempt.TestStatus.PASS
-            and has_not_ok
+            and has_failed
         ):
             return Response(
                 {
                     "success": False,
-                    "message": "Test cannot PASS while any checklist item is NOT_OK.",
+                    "message": "Test cannot PASS while any checklist item is FAILED.",
                     "data": None,
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1481,21 +1471,18 @@ class TicketCompleteAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        incomplete_items = checklist_items.filter(
-            status__in=[
-                MaintenanceTestChecklist.ChecklistStatus.PENDING,
-                MaintenanceTestChecklist.ChecklistStatus.NOT_OK,
-            ]
+        failed_items = checklist_items.filter(
+            status=MaintenanceTestChecklist.ChecklistStatus.FAILED
         )
 
-        if incomplete_items.exists():
+        if failed_items.exists():
             return Response(
                 {
                     "success": False,
-                    "message": "All checklist items must be completed successfully before resolving the ticket.",
+                    "message": "Failed checklist items must be corrected before resolving the ticket.",
                     "data": {
-                        "incomplete_items": list(
-                            incomplete_items.values(
+                        "failed_items": list(
+                            failed_items.values(
                                 "id",
                                 "item_name",
                                 "status"
@@ -1602,36 +1589,66 @@ class TicketVisitCheckOutAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
-        company = company_for_log(request)
+        ticket = get_ticket_for_user(
+            request,
+            pk,
+            engineer_must_be_assigned=True
+        )
 
-        visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
+        visit = TicketVisit.objects.filter(
+            ticket=ticket
+        ).order_by("-id").first()
 
         if not visit:
             return Response(
-                {"success": False, "message": "No visit found for this ticket."},
+                {
+                    "success": False,
+                    "message": "No visit found for this ticket.",
+                    "data": None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
         if not visit.check_in_at:
             return Response(
-                {"success": False, "message": "Check-in is required before check-out."},
+                {
+                    "success": False,
+                    "message": "Check-in is required before check-out.",
+                    "data": None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
         if visit.visit_status == TicketVisit.VisitStatus.COMPLETED:
             return Response(
-                {"success": False, "message": "This visit is already completed."},
+                {
+                    "success": False,
+                    "message": "This visit is already completed.",
+                    "data": None,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = TicketVisitCheckOutSerializer(data=request.data)
+        serializer = TicketVisitCheckOutSerializer(
+            data=request.data
+        )
         serializer.is_valid(raise_exception=True)
+
         data = serializer.validated_data
 
-        visit.check_out_at = data.get("check_out_at") or timezone.now()
+        visit.check_out_at = timezone.now()
         visit.visit_status = TicketVisit.VisitStatus.COMPLETED
+
         if "remarks" in data:
             visit.remarks = data["remarks"]
-        visit.save()
+
+        visit.save(
+            update_fields=[
+                "check_out_at",
+                "visit_status",
+                "remarks",
+            ]
+        )
 
         _log_update(
             ticket,
@@ -1651,7 +1668,6 @@ class TicketVisitCheckOutAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
 
 # =========================================================
 # Add timeline / remark update

@@ -345,15 +345,14 @@ class MaintenanceTestAttempt(models.Model):
 class MaintenanceTestChecklist(models.Model):
 
     class ChecklistStatus(models.TextChoices):
-        PENDING = "PENDING", "Pending"
         OK = "OK", "OK"
         DONE = "DONE", "Done"
-        NOT_OK = "NOT_OK", "Not OK"
-        NA = "NA", "Not Applicable"
+        FAILED = "FAILED", "Failed"
+        NOT_REQUIRED = "NOT_REQUIRED", "Not_Required"
 
     test_attempt = models.ForeignKey(MaintenanceTestAttempt, on_delete=models.CASCADE, related_name="checklist_items",)
     item_name = models.CharField(max_length=255)
-    status = models.CharField(max_length=20, choices=ChecklistStatus.choices, default=ChecklistStatus.PENDING,)
+    status = models.CharField(max_length=20, choices=ChecklistStatus.choices, default=ChecklistStatus.OK,)
     remarks = models.TextField(blank=True, null=True)
     sort_order = models.PositiveIntegerField(default=0)
 

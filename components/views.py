@@ -3633,7 +3633,7 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             missing.append("from_warehouse / source_warehouse")
         if not to_warehouse_id:
             missing.append("to_warehouse / destination_warehouse")
-        if not quantity:
+        if quantity is None or quantity == "":
             missing.append("quantity")
         if not to_department_id:
             missing.append("destination_department")
@@ -3674,43 +3674,66 @@ class ComponentInternalTransferAPIView(BaseAPIView):
             Component,
             pk=component_id,
             company=request.user,
-            is_active=True
+            is_active=True,
         )
 
         from_warehouse = get_object_or_404(
             Warehouse,
             pk=from_warehouse_id,
-            company=request.user
+            company=request.user,
         )
 
         to_warehouse = get_object_or_404(
             Warehouse,
             pk=to_warehouse_id,
-            company=request.user
+            company=request.user,
         )
 
         transfer_reference = (
             data.get("transfer_reference") or data.get("reference") or ""
         )
-
         remarks = data.get("remarks") or ""
         unit = data.get("unit") or data.get("unit_of_measure") or "PCS"
 
-        from_department_id = data.get("source_department") or data.get("from_department")
-        from_rack_id = data.get("source_rack") or data.get("from_rack")
-        from_shelf_id = data.get("source_shelf") or data.get("from_shelf")
-
         serial_numbers = []
 
-        if hasattr(data, "getlist"):
-            serial_numbers = [s for s in data.getlist("serial_numbers") if s]
+        raw = data.get("serial_numbers")
+        if raw is not None:
+            if isinstance(raw, (list, tuple)):
+                serial_numbers = [
+                    str(s).strip() for s in raw if s is not None and str(s).strip()
+                ]
+            else:
+                serial_numbers = [
+                    s.strip() for s in str(raw).split(",") if s.strip()
+                ]
+
+        if not serial_numbers and hasattr(data, "getlist"):
+            serial_numbers = [
+                str(s).strip() for s in data.getlist("serial_numbers") if s
+            ]
 
         if not serial_numbers:
             single = data.get("serial_number")
-            if single:
-                serial_numbers = [
-                    s.strip() for s in str(single).split(",") if s.strip()
-                ]
+            if single is not None:
+                if isinstance(single, (list, tuple)):
+                    serial_numbers = [
+                        str(s).strip()
+                        for s in single
+                        if s is not None and str(s).strip()
+                    ]
+                else:
+                    serial_numbers = [
+                        s.strip() for s in str(single).split(",") if s.strip()
+                    ]
+
+        seen = set()
+        unique_serials = []
+        for s in serial_numbers:
+            if s not in seen:
+                seen.add(s)
+                unique_serials.append(s)
+        serial_numbers = unique_serials
 
         if serial_numbers and len(serial_numbers) != quantity:
             return Response(
@@ -3723,6 +3746,30 @@ class ComponentInternalTransferAPIView(BaseAPIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        if serial_numbers:
+            found = set(
+                ComponentSerial.objects.filter(
+                    company=request.user,
+                    component=component,
+                    warehouse=from_warehouse,
+                    serial_number__in=serial_numbers,
+                    status=ComponentSerial.Status.AVAILABLE,
+                    is_active=True,
+                ).values_list("serial_number", flat=True)
+            )
+            missing_serials = [s for s in serial_numbers if s not in found]
+            if missing_serials:
+                return Response(
+                    {
+                        "success": False,
+                        "message": (
+                            "These serials are not available in the source warehouse: "
+                            + ", ".join(missing_serials)
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         movement = ComponentStockMovement(
             company=request.user,
@@ -3740,26 +3787,32 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         )
 
         if serial_numbers:
-            movement._transfer_serial_numbers = serial_numbers
+            movement._transfer_serial_numbers = list(serial_numbers)
 
-        movement.save()
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        try:
+            movement.save()
+        except DjangoValidationError as e:
+            msg = getattr(e, "message_dict", None) or getattr(e, "messages", str(e))
+            return Response(
+                {"success": False, "message": msg},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         to_stock = ComponentWarehouseStock.objects.filter(
             component=component,
-            warehouse=to_warehouse
+            warehouse=to_warehouse,
         ).first()
 
         if to_stock:
             to_stock.department_id = to_department_id
             to_stock.rack_id = to_rack_id
             to_stock.shelf_id = to_shelf_id
-
             update_fields = ["department", "rack", "shelf", "updated_at"]
-
-            if unit and unit != to_stock.unit_of_measure:
+            if unit and unit != getattr(to_stock, "unit_of_measure", None):
                 to_stock.unit_of_measure = unit
                 update_fields.append("unit_of_measure")
-
             to_stock.save(update_fields=update_fields)
 
         ComponentSerial.objects.filter(
@@ -3772,10 +3825,22 @@ class ComponentInternalTransferAPIView(BaseAPIView):
         )
 
         transferred_serials = list(
-            ComponentSerial.objects.filter(
-                stock_movement=movement
-            ).values_list("serial_number", flat=True)
+            ComponentSerial.objects.filter(stock_movement=movement).values_list(
+                "serial_number", flat=True
+            )
         )
+
+        if serial_numbers and set(transferred_serials) != set(serial_numbers):
+            return Response(
+                {
+                    "success": False,
+                    "message": (
+                        "Transferred serials do not match requested serials. "
+                        f"Requested={serial_numbers}, Actual={list(transferred_serials)}"
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return Response(
             {
@@ -3786,16 +3851,13 @@ class ComponentInternalTransferAPIView(BaseAPIView):
                 ),
                 "data": {
                     **ComponentStockMovementSerializer(
-                        movement,
-                        context={"request": request}
+                        movement, context={"request": request}
                     ).data,
                     "serial_numbers": transferred_serials,
                 },
             },
             status=status.HTTP_201_CREATED,
         )
-
-
 
 # ===================================================
 #  COMPONENT SERIAL LIST

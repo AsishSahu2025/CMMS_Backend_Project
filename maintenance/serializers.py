@@ -1,6 +1,8 @@
+from django.db.models import Prefetch
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from components.models import ComponentSerial
+from documents import tests
 from raw_materials.models import RawMaterialUnit
 from organizations.models import Engineer
 
@@ -428,6 +430,12 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
             data.pop("component", None)
             data.pop("component_name", None)
             data.pop("component_code", None)
+
+        tests = MaintenanceTestAttemptSerializer(
+            instance.test_attempts.all(),
+            many=True,
+            context=self.context,
+        ).data
 
         return data
 
@@ -907,12 +915,14 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
         def build_absolute_url(file_field):
             if not file_field:
                 return None
+
             url = file_field.url
+
             if request:
                 return request.build_absolute_uri(url)
+
             return url
 
-        # ---------- Asset with Image ----------
         if instance.component_id:
             image_doc = (
                 instance.component.documents
@@ -920,7 +930,11 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 .order_by("-created_at")
                 .first()
             )
-            asset_image = build_absolute_url(image_doc.document) if image_doc else None
+
+            asset_image = (
+                build_absolute_url(image_doc.document)
+                if image_doc else None
+            )
 
             asset = {
                 "type": "component",
@@ -948,18 +962,23 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
         else:
             asset = None
 
-        # ---------- Visits / Attachments / Spare Parts ----------
+        # ---------- Visits ----------
         visits_qs = getattr(instance, "prefetched_visits", None)
+
         if visits_qs is None:
             visits_qs = instance.visits.all()
 
+        # ---------- Attachments ----------
         attachments_qs = getattr(instance, "prefetched_attachments", None)
+
         if attachments_qs is None:
             attachments_qs = instance.attachments.all()
 
         attachments = list(attachments_qs)
 
+        # ---------- Spare Parts ----------
         spare_parts_qs = getattr(instance, "prefetched_spare_parts", None)
+
         if spare_parts_qs is None:
             spare_parts_qs = (
                 instance.spare_parts.select_related(
@@ -971,9 +990,16 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 )
                 .prefetch_related(
                     "component_serials",
-                    "raw_material_units",
+                    "raw_materials_units",
                 )
             )
+
+        # ---------- Test Attempts and Checklists ----------
+        test_attempts_data = MaintenanceTestAttemptSerializer(
+            instance.test_attempts.all(),
+            many=True,
+            context=self.context,
+        ).data
 
         return {
             "id": instance.id,
@@ -1003,8 +1029,15 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             },
             "dates": self._event_dates(instance),
             "timeline": self._build_timeline(instance, attachments),
-            "visits": TicketVisitSerializer(visits_qs, many=True).data,
-            "spare_parts": TicketSparePartSerializer(spare_parts_qs, many=True).data,
+            "visits": TicketVisitSerializer(
+                visits_qs,
+                many=True,
+            ).data,
+            "tests": test_attempts_data,
+            "spare_parts": TicketSparePartSerializer(
+                spare_parts_qs,
+                many=True,
+            ).data,
             "description": instance.description,
             "work_performed": instance.work_performed,
             "remarks": instance.remarks,
@@ -1345,7 +1378,6 @@ class TicketVisitCheckInSerializer(serializers.Serializer):
 # Visit Check-Out
 # =========================================================
 class TicketVisitCheckOutSerializer(serializers.Serializer):
-    check_out_at = serializers.DateTimeField(required=False, allow_null=True)
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
@@ -1362,7 +1394,7 @@ class ResolveTicketSerializer(serializers.Serializer):
     remarks = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     completed_at = serializers.DateTimeField(required=False, allow_null=True)
 
-
+   
 # =========================================================
 # SERVICE PROVIDER
 # =========================================================
@@ -1441,7 +1473,7 @@ class MaintenanceTestAttemptSerializer(serializers.ModelSerializer):
             status__in=[
                 MaintenanceTestChecklist.ChecklistStatus.OK,
                 MaintenanceTestChecklist.ChecklistStatus.DONE,
-                MaintenanceTestChecklist.ChecklistStatus.NA,
+                MaintenanceTestChecklist.ChecklistStatus.NOT_REQUIRED,
             ]
         ).count()
 

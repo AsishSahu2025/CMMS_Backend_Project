@@ -487,12 +487,12 @@ class ComponentStockMovement(models.Model):
             )
             stock.quantity += qty
             stock.save(update_fields=["quantity", "updated_at"])
+
             serial_numbers = getattr(self, "_return_serial_numbers", None)
             if serial_numbers is not None:
                 if serial_numbers:
                     serials = list(
-                        ComponentSerial.objects.select_for_update()
-                        .filter(
+                        ComponentSerial.objects.select_for_update().filter(
                             company=self.company,
                             component=self.component,
                             serial_number__in=serial_numbers,
@@ -594,6 +594,61 @@ class ComponentStockMovement(models.Model):
                 )
 
         elif self.movement_type == self.MovementType.TRANSFER:
+            transfer_serials = getattr(self, "_transfer_serial_numbers", None)
+
+            if transfer_serials:
+                serials = list(
+                    ComponentSerial.objects.select_for_update().filter(
+                        company=self.company,
+                        component=self.component,
+                        warehouse=self.from_warehouse,
+                        serial_number__in=list(transfer_serials),
+                        status=ComponentSerial.Status.AVAILABLE,
+                        is_active=True,
+                    )
+                )
+                found = {s.serial_number for s in serials}
+                missing = [s for s in transfer_serials if s not in found]
+                if missing:
+                    raise ValidationError(
+                        {
+                            "serial_numbers": (
+                                "Serials not available in source warehouse: "
+                                + ", ".join(missing)
+                            )
+                        }
+                    )
+                if len(serials) != qty:
+                    raise ValidationError(
+                        {
+                            "serial_numbers": (
+                                f"Expected {qty} serials, found {len(serials)} "
+                                "available in source warehouse."
+                            )
+                        }
+                    )
+            else:
+                serials = list(
+                    ComponentSerial.objects.select_for_update()
+                    .filter(
+                        company=self.company,
+                        component=self.component,
+                        warehouse=self.from_warehouse,
+                        status=ComponentSerial.Status.AVAILABLE,
+                        is_active=True,
+                    )
+                    .order_by("id")[:qty]
+                )
+                if len(serials) < qty:
+                    raise ValidationError(
+                        {
+                            "quantity": (
+                                f"Not enough AVAILABLE serials in source warehouse. "
+                                f"Found: {len(serials)}, requested: {qty}."
+                            )
+                        }
+                    )
+
             from_stock = (
                 ComponentWarehouseStock.objects.select_for_update()
                 .filter(
@@ -602,7 +657,6 @@ class ComponentStockMovement(models.Model):
                 )
                 .first()
             )
-
             available = from_stock.available_quantity if from_stock else 0
             if not from_stock or available < qty:
                 raise ValidationError(
@@ -629,40 +683,13 @@ class ComponentStockMovement(models.Model):
             to_stock.quantity += qty
             to_stock.save(update_fields=["quantity", "updated_at"])
 
-            transfer_serials = getattr(self, "_transfer_serial_numbers", None)
-            if transfer_serials:
-                serials = list(
-                    ComponentSerial.objects.select_for_update()
-                    .filter(
-                        company=self.company,
-                        component=self.component,
-                        warehouse=self.from_warehouse,
-                        serial_number__in=transfer_serials,
-                        status=ComponentSerial.Status.AVAILABLE,
-                        is_active=True,
-                    )
-                )
-            else:
-                serials = list(
-                    ComponentSerial.objects.select_for_update()
-                    .filter(
-                        company=self.company,
-                        component=self.component,
-                        warehouse=self.from_warehouse,
-                        status=ComponentSerial.Status.AVAILABLE,
-                        is_active=True,
-                    )
-                    .order_by("id")[:qty]
-                )
-
             for serial in serials:
                 serial.warehouse = self.to_warehouse
                 serial.stock_movement = self
 
-            if serials:
-                ComponentSerial.objects.bulk_update(
-                    serials, ["warehouse", "stock_movement", "updated_at"]
-                )
+            ComponentSerial.objects.bulk_update(
+                serials, ["warehouse", "stock_movement", "updated_at"]
+            )
 
         elif self.movement_type == self.MovementType.ADJUSTMENT:
             warehouse = self.to_warehouse or self.from_warehouse
@@ -673,10 +700,8 @@ class ComponentStockMovement(models.Model):
             )
 
             if self.to_warehouse and not self.from_warehouse:
-                # Increase
                 stock.quantity += qty
             elif self.from_warehouse and not self.to_warehouse:
-                # Decrease
                 if stock.available_quantity < qty:
                     raise ValidationError(
                         {
@@ -692,7 +717,10 @@ class ComponentStockMovement(models.Model):
             else:
                 raise ValidationError(
                     {
-                        "warehouse": "Adjustment needs exactly one of to_warehouse or from_warehouse."
+                        "warehouse": (
+                            "Adjustment needs exactly one of "
+                            "to_warehouse or from_warehouse."
+                        )
                     }
                 )
 

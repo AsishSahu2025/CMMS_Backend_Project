@@ -1523,10 +1523,20 @@ class MaintenanceTestAttemptSerializer(serializers.ModelSerializer):
 
 
 class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
-    engineer_name = serializers.CharField(source="engineer.name", read_only=True)
-    engineer_email = serializers.EmailField(source="engineer.email", read_only=True)
-    engineer_phone = serializers.CharField(source="engineer.phone", read_only=True)
+    engineer_name = serializers.CharField(
+        source="engineer.name",
+        read_only=True
+    )
+    engineer_email = serializers.EmailField(
+        source="engineer.email",
+        read_only=True
+    )
+    engineer_phone = serializers.CharField(
+        source="engineer.phone",
+        read_only=True
+    )
     assigned_by_name = serializers.SerializerMethodField()
+    assignment_status = serializers.SerializerMethodField()
 
     class Meta:
         model = EngineerAssignmentHistory
@@ -1542,13 +1552,29 @@ class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
             "unassigned_at",
             "reason",
             "is_current",
+            "assignment_status",
         ]
 
     def get_assigned_by_name(self, obj):
         if not obj.assigned_by:
             return None
+
         return (
             getattr(obj.assigned_by, "company_name", None)
             or getattr(obj.assigned_by, "name", None)
             or str(obj.assigned_by)
         )
+
+    def get_assignment_status(self, obj):
+        first_assignment = (
+            EngineerAssignmentHistory.objects.filter(
+                ticket_id=obj.ticket_id
+            )
+            .order_by("assigned_at", "id")
+            .first()
+        )
+
+        if first_assignment and first_assignment.id == obj.id:
+            return "ASSIGNED"
+
+        return "REASSIGNED"

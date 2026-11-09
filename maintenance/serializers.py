@@ -7,6 +7,7 @@ from raw_materials.models import RawMaterialUnit
 from organizations.models import Engineer
 
 from .models import (
+    EngineerAssignmentHistory,
     MaintenanceTestAttempt,
     MaintenanceTestChecklist,
     MaintenanceTicket,
@@ -692,6 +693,7 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 "TICKET_RAISED": "ticket_raised_at",
                 "UNDER_REVIEW": "under_review_at",
                 "ASSIGNED": "engineer_assigned_at",
+                "REASSIGNED": "reassigned_at",
                 "SITE_CHECK_IN": "site_check_in_at",
                 "ONSITE_VISIT": "site_check_out_at",
                 "DIAGNOSIS_STARTED": "diagnosis_started_at",
@@ -827,16 +829,26 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                     "created_at": attachment.created_at,
                 })
 
+            event_status = (
+                "REASSIGNED"
+                if upd.event_type == MaintenanceTicketUpdate.EventType.REASSIGNED
+                else upd.status_at_event
+            )
+
+            event_status_label = (
+                "Reassigned"
+                if upd.event_type == MaintenanceTicketUpdate.EventType.REASSIGNED
+                else status_labels.get(upd.status_at_event)
+                if upd.status_at_event
+                else None
+            )
+
             result.append({
                 "event_type": upd.event_type,
                 "label": upd.get_event_type_display(),
                 "at": upd.event_at,
-                "status": upd.status_at_event,
-                "status_label": (
-                    status_labels.get(upd.status_at_event)
-                    if upd.status_at_event
-                    else None
-                ),
+                "status": event_status,
+                "status_label": event_status_label,
                 "title": upd.title,
                 "remarks": upd.remarks,
                 "by": performed_by,
@@ -864,7 +876,7 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 if hasattr(eng, "get_engineer_type_display")
                 else None
             ),
-            "is_active": getattr(eng, "is_active", None),
+            "is_current": True,
         }
 
     def get_service_provider_details(self, obj):
@@ -994,9 +1006,21 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 )
             )
 
-        # ---------- Test Attempts and Checklists ----------
+        # ---------- Test Attempts ----------
         test_attempts_data = MaintenanceTestAttemptSerializer(
             instance.test_attempts.all(),
+            many=True,
+            context=self.context,
+        ).data
+
+        # ---------- Assignment History ----------
+        assignment_history = EngineerAssignmentHistorySerializer(
+            instance.assignment_history.filter(
+                is_current=False
+            ).select_related(
+                "engineer",
+                "assigned_by",
+            ).order_by("-assigned_at", "-id"),
             many=True,
             context=self.context,
         ).data
@@ -1027,6 +1051,7 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
                 "expected_resolution_date": instance.expected_resolution_date,
                 "assignment_remarks": instance.assignment_remarks,
             },
+            "assignment_history": assignment_history,          
             "dates": self._event_dates(instance),
             "timeline": self._build_timeline(instance, attachments),
             "visits": TicketVisitSerializer(
@@ -1495,3 +1520,35 @@ class MaintenanceTestAttemptSerializer(serializers.ModelSerializer):
             return obj.performed_by.company_name
 
         return None
+
+
+class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
+    engineer_name = serializers.CharField(source="engineer.name", read_only=True)
+    engineer_email = serializers.EmailField(source="engineer.email", read_only=True)
+    engineer_phone = serializers.CharField(source="engineer.phone", read_only=True)
+    assigned_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EngineerAssignmentHistory
+        fields = [
+            "id",
+            "engineer",
+            "engineer_name",
+            "engineer_email",
+            "engineer_phone",
+            "assigned_by",
+            "assigned_by_name",
+            "assigned_at",
+            "unassigned_at",
+            "reason",
+            "is_current",
+        ]
+
+    def get_assigned_by_name(self, obj):
+        if not obj.assigned_by:
+            return None
+        return (
+            getattr(obj.assigned_by, "company_name", None)
+            or getattr(obj.assigned_by, "name", None)
+            or str(obj.assigned_by)
+        )

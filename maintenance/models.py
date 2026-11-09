@@ -4,7 +4,9 @@ from django.conf import settings
 
 from organizations.models import Engineer
 
-
+# ===============================================================
+#                    MAINTENANCE TICKET 
+# ===============================================================
 class MaintenanceTicket(models.Model):
 
     class Priority(models.TextChoices):
@@ -17,6 +19,7 @@ class MaintenanceTicket(models.Model):
         RAISED = "RAISED", "Raised"
         UNDER_REVIEW = "UNDER_REVIEW", "Under Review"
         ASSIGNED = "ASSIGNED", "Assigned"
+        REASSIGNED = "REASSIGNED", "Ticket Reassigned"
         IN_PROGRESS = "IN_PROGRESS", "In Progress"
         UNRESOLVED = "UNRESOLVED", "Unresolved"
         RESOLVED = "RESOLVED", "Resolved"
@@ -123,6 +126,18 @@ class MaintenanceTicket(models.Model):
             self.ticket_number = self._generate_ticket_number()
         super().save(*args, **kwargs)
 
+    @property
+    def current_assignment(self):
+        return (
+            self.assignment_history
+            .filter(is_current=True)
+            .select_related("engineer")
+            .first()
+        )
+
+# ==============================================================
+#                   MAINTENANCE TICKET UPDATE 
+# ==============================================================
 class MaintenanceTicketUpdate(models.Model):
 
     class EventType(models.TextChoices):
@@ -141,6 +156,7 @@ class MaintenanceTicketUpdate(models.Model):
         REMARK = "REMARK", "Remark"
         TEST_PASSED = "TEST_PASSED", "Test Passed"
         TEST_FAILED = "TEST_FAILED", "Test Failed"
+        REASSIGNED = "REASSIGNED", "Ticket Reassigned"
 
     ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="updates")
     event_type = models.CharField(max_length=30, choices=EventType.choices)
@@ -304,7 +320,6 @@ class ServiceProvider(models.Model):
         return self.name
 
 
-
 class MaintenanceTestAttempt(models.Model):
 
     class TestStatus(models.TextChoices):
@@ -363,4 +378,22 @@ class MaintenanceTestChecklist(models.Model):
     def __str__(self):
         return f"{self.item_name} - {self.status}"
 
+class EngineerAssignmentHistory(models.Model):
+    ticket = models.ForeignKey(MaintenanceTicket, on_delete=models.CASCADE, related_name="assignment_history",)
+    engineer = models.ForeignKey(Engineer, on_delete=models.PROTECT, related_name="ticket_assignment_history",)
+    assigned_by = models.ForeignKey("organizations.Company", on_delete=models.SET_NULL, null=True, blank=True, related_name="engineer_assignments_made",)
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    unassigned_at = models.DateTimeField(null=True, blank=True)
+    reason = models.TextField(blank=True, null=True)
+    is_current = models.BooleanField(default=True)
+    class Meta:
+        db_table = "maintenance_engineer_assignment_history"
+        ordering = ["-assigned_at", "-id"]
+        indexes = [
+            models.Index(fields=["ticket", "is_current"]),
+            models.Index(fields=["engineer", "assigned_at"]),
+        ]
 
+    def __str__(self):
+        status = "Current" if self.is_current else "Previous"
+        return f"{self.ticket.ticket_number} → {self.engineer} ({status})"

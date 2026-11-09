@@ -332,3 +332,69 @@ class MaintenanceTestChecklistAdmin(admin.ModelAdmin):
     )
 
     ordering = ("sort_order", "id")
+
+from django.contrib import admin
+from .models import EngineerAssignmentHistory
+
+
+@admin.register(EngineerAssignmentHistory)
+class EngineerAssignmentHistoryAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "id",
+        "ticket",
+        "engineer",
+        "is_current",
+        "assigned_at",
+        "unassigned_at",
+        "assigned_by",
+        "reason_short",
+    )
+
+    list_filter = (
+        "is_current",
+        "assigned_at",
+        "unassigned_at",
+    )
+
+    search_fields = (
+        "ticket__ticket_number",
+        "engineer__name",
+        "engineer__email",
+        "reason",
+    )
+
+    readonly_fields = (
+        "assigned_at",
+        "unassigned_at",
+    )
+
+    autocomplete_fields = (
+        "ticket",
+        "engineer",
+        "assigned_by",
+    )
+
+    ordering = ("-assigned_at", "-id")
+
+    list_select_related = (
+        "ticket",
+        "engineer",
+        "assigned_by",
+    )
+
+    def reason_short(self, obj):
+        if obj.reason:
+            return obj.reason[:60] + "..." if len(obj.reason) > 60 else obj.reason
+        return "-"
+
+    reason_short.short_description = "Reason"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return True

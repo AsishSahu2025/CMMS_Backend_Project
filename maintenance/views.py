@@ -18,6 +18,7 @@ from components.models import (
     ComponentStockMovement,
     ComponentWarehouseStock,
 )
+from maintenance.service import assign_ticket_to_engineer
 from organizations.models import Company, Engineer
 from raw_materials.models import (
     RawMaterial,
@@ -405,6 +406,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
 # Ticket detail
 # =========================================================
 
+
 class MaintenanceTicketDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -429,6 +431,8 @@ class MaintenanceTicketDetailAPIView(APIView):
                 "updates",
                 "attachments",
                 "visits",
+                "assignment_history__engineer",
+                "assignment_history__assigned_by",
                 Prefetch(
                     "spare_parts",
                     queryset=TicketSparePart.objects.select_related(
@@ -546,24 +550,9 @@ class AssignEngineerAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if ticket.status not in (
-            MaintenanceTicket.Status.RAISED,
-            MaintenanceTicket.Status.UNDER_REVIEW,
-            MaintenanceTicket.Status.ASSIGNED,
-            MaintenanceTicket.Status.UNRESOLVED,
-        ):
-            return Response(
-                {
-                    "success": False,
-                    "message": "Engineer cannot be assigned in the current ticket status.",
-                    "data": None,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = AssignEngineerSerializer(
             data=request.data,
-            context={"request": request},
+            context={"request": request, "ticket": ticket},
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -589,6 +578,7 @@ class AssignEngineerAPIView(APIView):
         engineer = data["assigned_engineer"]
         engineer_type = data["engineer_type"]
         service_provider = data.get("service_provider")
+        reason = data.get("assignment_remarks") or "Ticket assigned / reassigned"
 
         if engineer.company_id != ticket.company_id:
             return Response(
@@ -620,7 +610,6 @@ class AssignEngineerAPIView(APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
             service_provider = None
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
@@ -658,18 +647,30 @@ class AssignEngineerAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+        previous_engineer = ticket.assigned_engineer
+
         with transaction.atomic():
-            ticket.assigned_engineer = engineer
+            assignment, changed = assign_ticket_to_engineer(
+                ticket=ticket,
+                new_engineer=engineer,
+                assigned_by=request.user,
+                reason=reason,
+            )
+
             ticket.engineer_type = engineer_type
             ticket.service_provider = service_provider
             ticket.planned_visit_date = data.get("planned_visit_date")
             ticket.expected_resolution_date = data.get("expected_resolution_date")
             ticket.assignment_remarks = data.get("assignment_remarks") or ""
-            ticket.status = MaintenanceTicket.Status.ASSIGNED
+
+            if ticket.status in (
+                MaintenanceTicket.Status.RAISED,
+                MaintenanceTicket.Status.UNDER_REVIEW,
+            ):
+                ticket.status = MaintenanceTicket.Status.ASSIGNED
 
             ticket.save(
                 update_fields=[
-                    "assigned_engineer",
                     "engineer_type",
                     "service_provider",
                     "planned_visit_date",
@@ -680,19 +681,28 @@ class AssignEngineerAPIView(APIView):
                 ]
             )
 
-            eng_name = engineer.name
+            if changed:
+                if previous_engineer and previous_engineer.id != engineer.id:
+                    _log_update(
+                        ticket,
+                        MaintenanceTicketUpdate.EventType.REASSIGNED,
+                        f"Reassigned from {previous_engineer.name} to {engineer.name}",
+                        request.user,
+                        remarks=reason,
+                        status_at_event=ticket.status,
+                    )
 
-            _log_update(
-                ticket,
-                MaintenanceTicketUpdate.EventType.ASSIGNED,
-                f"Assigned to {eng_name} ({engineer_type})",
-                request.user,
-                remarks=data.get("assignment_remarks") or "",
-                status_at_event=MaintenanceTicket.Status.ASSIGNED,
-            )
+                elif not previous_engineer:
+                    _log_update(
+                        ticket,
+                        MaintenanceTicketUpdate.EventType.ASSIGNED,
+                        f"Assigned to {engineer.name} ({engineer_type})",
+                        request.user,
+                        remarks=reason,
+                        status_at_event=ticket.status,
+                    )
 
             planned = data.get("planned_visit_date")
-
             if planned:
                 visit = (
                     TicketVisit.objects.filter(ticket=ticket)
@@ -702,22 +712,17 @@ class AssignEngineerAPIView(APIView):
                 )
 
                 if visit:
-                    visit.planned_visit_date = planned
-                    visit.visit_location = ticket.site_location
-                    visit.visit_status = TicketVisit.VisitStatus.SCHEDULED
-                    visit.visited_by = request.user
-                    visit.visited_by_engineer = None
+                    if visit.visit_status == TicketVisit.VisitStatus.SCHEDULED:
+                        visit.planned_visit_date = planned
+                        visit.visit_location = ticket.site_location
+                        visit.save(
+                            update_fields=[
+                                "planned_visit_date",
+                                "visit_location",
+                                "updated_at",
+                            ]
+                        )
 
-                    visit.save(
-                        update_fields=[
-                            "planned_visit_date",
-                            "visit_location",
-                            "visit_status",
-                            "visited_by",
-                            "visited_by_engineer",
-                            "updated_at",
-                        ]
-                    )
                 else:
                     TicketVisit.objects.create(
                         ticket=ticket,
@@ -732,7 +737,11 @@ class AssignEngineerAPIView(APIView):
         return Response(
             {
                 "success": True,
-                "message": "Engineer assigned successfully.",
+                "message": (
+                    "Ticket reassigned successfully."
+                    if previous_engineer and previous_engineer.id != engineer.id
+                    else "Engineer assigned successfully."
+                ),
                 "data": MaintenanceTicketSerializer(
                     ticket,
                     context={"request": request},
@@ -1081,29 +1090,21 @@ class TicketTestAPIView(APIView):
             try:
                 value = json.loads(value)
             except json.JSONDecodeError:
-                raise serializers.ValidationError({
-                    field_name: "Enter valid JSON."
-                })
+                raise serializers.ValidationError({field_name: "Enter valid JSON."})
 
         if not isinstance(value, list):
-            raise serializers.ValidationError({
-                field_name: "Must be a JSON array."
-            })
+            raise serializers.ValidationError({field_name: "Must be a JSON array."})
 
         if not all(isinstance(item, dict) for item in value):
-            raise serializers.ValidationError({
-                field_name: "Every item must be an object."
-            })
+            raise serializers.ValidationError(
+                {field_name: "Every item must be an object."}
+            )
 
         return value
 
     def post(self, request, pk):
 
-        ticket = get_ticket_for_user(
-            request,
-            pk,
-            engineer_must_be_assigned=True
-        )
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
 
         if ticket.status != MaintenanceTicket.Status.IN_PROGRESS:
             return Response(
@@ -1120,9 +1121,7 @@ class TicketTestAPIView(APIView):
             MaintenanceTicketUpdate.EventType.REPLACE_IN_PROGRESS,
         ]
 
-        if not ticket.updates.filter(
-            event_type__in=work_events
-        ).exists():
+        if not ticket.updates.filter(event_type__in=work_events).exists():
             return Response(
                 {
                     "success": False,
@@ -1132,9 +1131,7 @@ class TicketTestAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        test_status = str(
-            request.data.get("test_status", "")
-        ).strip().upper()
+        test_status = str(request.data.get("test_status", "")).strip().upper()
 
         remarks = request.data.get("remarks", "")
 
@@ -1166,8 +1163,7 @@ class TicketTestAPIView(APIView):
 
         try:
             checklist_data = self.parse_json_list(
-                request.data.get("checklist"),
-                "checklist"
+                request.data.get("checklist"), "checklist"
             )
         except serializers.ValidationError as exc:
             return Response(
@@ -1190,21 +1186,16 @@ class TicketTestAPIView(APIView):
             )
 
         allowed_statuses = [
-            choice[0]
-            for choice in MaintenanceTestChecklist.ChecklistStatus.choices
+            choice[0] for choice in MaintenanceTestChecklist.ChecklistStatus.choices
         ]
 
         checklist_items = []
 
         for index, item in enumerate(checklist_data):
 
-            item_name = str(
-                item.get("item_name", "")
-            ).strip()
+            item_name = str(item.get("item_name", "")).strip()
 
-            item_status = str(
-                item.get("status", "")
-            ).strip().upper()
+            item_status = str(item.get("status", "")).strip().upper()
 
             item_remarks = item.get("remarks", "")
 
@@ -1228,9 +1219,7 @@ class TicketTestAPIView(APIView):
                     {
                         "success": False,
                         "message": f"Checklist item {index + 1}: invalid status.",
-                        "data": {
-                            "allowed_statuses": allowed_statuses
-                        },
+                        "data": {"allowed_statuses": allowed_statuses},
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -1257,22 +1246,21 @@ class TicketTestAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            checklist_items.append({
-                "item_name": item_name,
-                "status": item_status,
-                "remarks": item_remarks,
-                "sort_order": sort_order,
-            })
+            checklist_items.append(
+                {
+                    "item_name": item_name,
+                    "status": item_status,
+                    "remarks": item_remarks,
+                    "sort_order": sort_order,
+                }
+            )
 
         has_failed = any(
             item["status"] == MaintenanceTestChecklist.ChecklistStatus.FAILED
             for item in checklist_items
         )
 
-        if (
-            test_status == MaintenanceTestAttempt.TestStatus.PASS
-            and has_failed
-        ):
+        if test_status == MaintenanceTestAttempt.TestStatus.PASS and has_failed:
             return Response(
                 {
                     "success": False,
@@ -1309,10 +1297,7 @@ class TicketTestAPIView(APIView):
             else MaintenanceTicketUpdate.EventType.TEST_FAILED
         )
 
-        details = (
-            f"Test Status: {test_status}\n"
-            f"Remarks: {remarks}"
-        )
+        details = f"Test Status: {test_status}\n" f"Remarks: {remarks}"
 
         with transaction.atomic():
 
@@ -1324,23 +1309,23 @@ class TicketTestAPIView(APIView):
                 performed_by_engineer=performed_by_engineer,
             )
 
-            MaintenanceTestChecklist.objects.bulk_create([
-                MaintenanceTestChecklist(
-                    test_attempt=attempt,
-                    item_name=item["item_name"],
-                    status=item["status"],
-                    remarks=item["remarks"],
-                    sort_order=item["sort_order"],
-                )
-                for item in checklist_items
-            ])
+            MaintenanceTestChecklist.objects.bulk_create(
+                [
+                    MaintenanceTestChecklist(
+                        test_attempt=attempt,
+                        item_name=item["item_name"],
+                        status=item["status"],
+                        remarks=item["remarks"],
+                        sort_order=item["sort_order"],
+                    )
+                    for item in checklist_items
+                ]
+            )
 
             if test_status == MaintenanceTestAttempt.TestStatus.FAIL:
                 ticket.status = MaintenanceTicket.Status.UNRESOLVED
 
-                ticket.save(
-                    update_fields=["status", "updated_at"]
-                )
+                ticket.save(update_fields=["status", "updated_at"])
 
             update = _log_update(
                 ticket,
@@ -1368,18 +1353,15 @@ class TicketTestAPIView(APIView):
                 "success": True,
                 "message": f"Testing {test_status.lower()} successfully recorded.",
                 "data": {
-                    "test_attempt": MaintenanceTestAttemptSerializer(
-                        attempt
-                    ).data,
-                    "timeline": MaintenanceTicketUpdateSerializer(
-                        update
-                    ).data,
+                    "test_attempt": MaintenanceTestAttemptSerializer(attempt).data,
+                    "timeline": MaintenanceTicketUpdateSerializer(update).data,
                     "images": images,
                     "ticket_status": ticket.status,
                 },
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 # ========================================================
 # Ticket completion (assigned engineer only)
@@ -1389,11 +1371,7 @@ class TicketCompleteAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(
-            request,
-            pk,
-            engineer_must_be_assigned=True
-        )
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
 
         if ticket.status == MaintenanceTicket.Status.RESOLVED:
             return Response(
@@ -1435,9 +1413,11 @@ class TicketCompleteAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        latest_attempt = ticket.test_attempts.prefetch_related(
-            "checklist_items"
-        ).order_by("-created_at", "-id").first()
+        latest_attempt = (
+            ticket.test_attempts.prefetch_related("checklist_items")
+            .order_by("-created_at", "-id")
+            .first()
+        )
 
         if not latest_attempt:
             return Response(
@@ -1482,11 +1462,7 @@ class TicketCompleteAPIView(APIView):
                     "message": "Failed checklist items must be corrected before resolving the ticket.",
                     "data": {
                         "failed_items": list(
-                            failed_items.values(
-                                "id",
-                                "item_name",
-                                "status"
-                            )
+                            failed_items.values("id", "item_name", "status")
                         )
                     },
                 },
@@ -1494,8 +1470,7 @@ class TicketCompleteAPIView(APIView):
             )
 
         serializer = ResolveTicketSerializer(
-            data=request.data,
-            context={"request": request}
+            data=request.data, context={"request": request}
         )
 
         if not serializer.is_valid():
@@ -1513,15 +1488,9 @@ class TicketCompleteAPIView(APIView):
         with transaction.atomic():
             ticket.status = MaintenanceTicket.Status.RESOLVED
             ticket.resolution_type = data["resolution_type"]
-            ticket.work_performed = (
-                data.get("work_performed") or ticket.work_performed
-            )
-            ticket.remarks = (
-                data.get("remarks") or ticket.remarks
-            )
-            ticket.completed_at = (
-                data.get("completed_at") or timezone.now()
-            )
+            ticket.work_performed = data.get("work_performed") or ticket.work_performed
+            ticket.remarks = data.get("remarks") or ticket.remarks
+            ticket.completed_at = data.get("completed_at") or timezone.now()
 
             ticket.save(
                 update_fields=[
@@ -1539,11 +1508,7 @@ class TicketCompleteAPIView(APIView):
                 MaintenanceTicketUpdate.EventType.RESOLVED,
                 "Maintenance completed",
                 request.user,
-                remarks=(
-                    data.get("remarks")
-                    or data.get("work_performed")
-                    or ""
-                ),
+                remarks=(data.get("remarks") or data.get("work_performed") or ""),
                 status_at_event=MaintenanceTicket.Status.RESOLVED,
             )
 
@@ -1567,20 +1532,18 @@ class TicketCompleteAPIView(APIView):
                 "message": "Maintenance completed successfully.",
                 "data": {
                     "ticket": MaintenanceTicketSerializer(
-                        ticket,
-                        context={"request": request}
+                        ticket, context={"request": request}
                     ).data,
                     "latest_test": MaintenanceTestAttemptSerializer(
                         latest_attempt
                     ).data,
-                    "completion": MaintenanceTicketUpdateSerializer(
-                        update
-                    ).data,
+                    "completion": MaintenanceTicketUpdateSerializer(update).data,
                     "images": images,
                 },
             },
             status=status.HTTP_200_OK,
         )
+
 
 # =========================================================
 # Visit check-out
@@ -1589,15 +1552,9 @@ class TicketVisitCheckOutAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        ticket = get_ticket_for_user(
-            request,
-            pk,
-            engineer_must_be_assigned=True
-        )
+        ticket = get_ticket_for_user(request, pk, engineer_must_be_assigned=True)
 
-        visit = TicketVisit.objects.filter(
-            ticket=ticket
-        ).order_by("-id").first()
+        visit = TicketVisit.objects.filter(ticket=ticket).order_by("-id").first()
 
         if not visit:
             return Response(
@@ -1629,9 +1586,7 @@ class TicketVisitCheckOutAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = TicketVisitCheckOutSerializer(
-            data=request.data
-        )
+        serializer = TicketVisitCheckOutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         data = serializer.validated_data
@@ -1668,6 +1623,7 @@ class TicketVisitCheckOutAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 # =========================================================
 # Add timeline / remark update
@@ -2332,6 +2288,7 @@ class ServiceProviderListCreateAPIView(APIView):
 
 class ServiceProviderDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request, pk):
         if isinstance(request.user, Engineer):
@@ -2342,12 +2299,15 @@ class ServiceProviderDetailAPIView(APIView):
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
+
         provider = get_object_or_404(
             ServiceProvider,
             pk=pk,
             company_id=request.user.pk,
         )
+
         serializer = ServiceProviderSerializer(provider)
+
         return Response(
             {
                 "success": True,
@@ -2356,3 +2316,40 @@ class ServiceProviderDetailAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+    def put(self, request, pk):
+        if isinstance(request.user, Engineer):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Only company can update service providers.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        provider = get_object_or_404(
+            ServiceProvider,
+            pk=pk,
+            company_id=request.user.pk,
+        )
+
+        serializer = ServiceProviderSerializer(
+            provider,
+            data=request.data,
+            partial=True,
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            {
+                "success": True,
+                "message": "Service provider updated successfully.",
+                "data": serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request, pk):
+        return self.put(request, pk)

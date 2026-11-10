@@ -30,6 +30,7 @@ from warehouses.models import Warehouse
 from warehouses.models import Warehouse
 
 from .models import (
+    MaintenanceNotification,
     MaintenanceTestAttempt,
     MaintenanceTestChecklist,
     MaintenanceTicket,
@@ -71,8 +72,8 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-
-# =========================================================
+from maintenance.notification_service import create_maintenance_notification
+# ====================================================
 # Helpers (company + engineer)
 # =========================================================
 
@@ -114,7 +115,7 @@ def _log_update(
         company = user
         engineer = None
 
-    return MaintenanceTicketUpdate.objects.create(
+    update = MaintenanceTicketUpdate.objects.create(
         ticket=ticket,
         event_type=event_type,
         title=title,
@@ -124,6 +125,22 @@ def _log_update(
         status_at_event=status_at_event or ticket.status,
         event_at=event_at or timezone.now(),
     )
+
+    if engineer:
+        create_maintenance_notification(
+            ticket=ticket,
+            event_type=event_type,
+            engineer=engineer,
+            details={
+                "activity": update.get_event_type_display(),
+                "title": title,
+                "remarks": remarks or "",
+                "performed_by": engineer.name,
+                "event_at": update.event_at.isoformat(),
+            },
+        )
+
+    return update
 
 
 def save_ticket_images(ticket, request, user, document_type, ticket_update=None):
@@ -2373,6 +2390,126 @@ class ServiceProviderDetailAPIView(APIView):
         return self.put(request, pk)
 
 
+class MaintenanceNotificationListAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        company = get_company(request)
+
+        notifications = MaintenanceNotification.objects.filter(
+            company=company
+        ).select_related(
+            "ticket",
+            "engineer",
+        ).order_by("-created_at")
+
+        if isinstance(request.user, Engineer):
+            notifications = notifications.filter(
+                engineer=request.user
+            )
+
+        total_count = notifications.count()
+        unread_count = notifications.filter(is_read=False).count()
+        read_count = notifications.filter(is_read=True).count()
+
+        data = []
+
+        for notification in notifications:
+            data.append({
+                "id": notification.id,
+                "ticket_id": notification.ticket_id,
+                "ticket_number": notification.ticket.ticket_number,
+                "title": notification.title,
+                "message": notification.message,
+                "event_type": notification.event_type,
+                "engineer": (
+                    notification.engineer.name
+                    if notification.engineer else None
+                ),
+                "is_read": notification.is_read,
+                "created_at": notification.created_at,
+            })
+
+        return Response(
+            {
+                "success": True,
+                "message": "Notifications fetched successfully.",
+                "data": {
+                    "total_count": total_count,
+                    "unread_count": unread_count,
+                    "read_count": read_count,
+                    "notifications": data,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class MaintenanceNotificationDetailAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        company = get_company(request)
+
+        notification = get_object_or_404(
+            MaintenanceNotification.objects.select_related(
+                "ticket",
+                "engineer",
+            ),
+            pk=pk,
+            company=company,
+        )
+
+        if (
+            isinstance(request.user, Engineer)
+            and notification.ticket.assigned_engineer_id != request.user.id
+        ):
+            return Response(
+                {
+                    "success": False,
+                    "message": "You do not have permission to view this notification.",
+                    "data": None,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not notification.is_read:
+            notification.is_read = True
+            notification.save(update_fields=["is_read"])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Notification details fetched successfully.",
+                "data": {
+                    "id": notification.id,
+                    "ticket": {
+                        "id": notification.ticket.id,
+                        "ticket_number": notification.ticket.ticket_number,
+                        "status": notification.ticket.status,
+                        "priority": notification.ticket.priority,
+                    },
+                    "title": notification.title,
+                    "message": notification.message,
+                    "event_type": notification.event_type,
+                    "engineer": (
+                        {
+                            "id": notification.engineer.id,
+                            "name": notification.engineer.name,
+                            "email": notification.engineer.email,
+                            "phone": notification.engineer.phone,
+                        }
+                        if notification.engineer else None
+                    ),
+                    "details": notification.details,
+                    "is_read": notification.is_read,
+                    "created_at": notification.created_at,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+    
+        
 
 import os
 from django.conf import settings

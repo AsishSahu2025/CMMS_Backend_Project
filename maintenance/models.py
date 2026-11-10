@@ -2,7 +2,7 @@ from django.db import models
 from django.utils import timezone
 from django.conf import settings
 
-from organizations.models import Engineer
+from organizations.models import Company, Engineer
 
 # ===============================================================
 #                    MAINTENANCE TICKET 
@@ -397,3 +397,29 @@ class EngineerAssignmentHistory(models.Model):
     def __str__(self):
         status = "Current" if self.is_current else "Previous"
         return f"{self.ticket.ticket_number} → {self.engineer} ({status})"
+
+class MaintenanceNotification(models.Model):
+
+    class EventType(models.TextChoices):
+        SITE_CHECK_IN = "SITE_CHECK_IN", "Site Check In"
+        SITE_CHECK_OUT = "SITE_CHECK_OUT", "Site Check Out"
+        DIAGNOSIS_STARTED = "DIAGNOSIS_STARTED", "Diagnosis Started"
+        REPAIR_IN_PROGRESS = "REPAIR_IN_PROGRESS", "Repair In Progress"
+        REPLACE_IN_PROGRESS = "REPLACE_IN_PROGRESS", "Replacement In Progress"
+        TEST_PASSED = "TEST_PASSED", "Test Passed"
+        TEST_FAILED = "TEST_FAILED", "Test Failed"
+        RESOLVED = "RESOLVED", "Ticket Resolved"
+        REASSIGNED = "REASSIGNED", "Engineer Reassigned"
+
+    company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="maintenance_notifications")
+    ticket = models.ForeignKey(MaintenanceTicket,on_delete=models.CASCADE,related_name="notifications")
+    engineer = models.ForeignKey(Engineer,on_delete=models.SET_NULL,null=True,blank=True)
+    event_type = models.CharField(max_length=30,choices=EventType.choices)
+    title = models.CharField(max_length=150)
+    message = models.CharField(max_length=255)
+    details = models.JSONField(default=dict, blank=True)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]

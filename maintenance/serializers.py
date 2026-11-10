@@ -1,10 +1,10 @@
 from django.db.models import Prefetch
 from rest_framework import serializers
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user_model, models
 from components.models import ComponentSerial
 from documents import tests
 from raw_materials.models import RawMaterialUnit
-from organizations.models import Engineer
+from organizations.models import Company, Engineer
 
 from .models import (
     EngineerAssignmentHistory,
@@ -16,6 +16,7 @@ from .models import (
     TicketVisit,
     TicketSparePart,
     ServiceProvider,
+    MaintenanceNotification
 )
 
 User = get_user_model()
@@ -1574,3 +1575,76 @@ class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
             return "ASSIGNED"
 
         return "REASSIGNED"
+
+class MaintenanceNotificationListSerializer(serializers.ModelSerializer):
+    ticket_number = serializers.CharField(
+        source="ticket.ticket_number",
+        read_only=True
+    )
+    engineer_name = serializers.CharField(
+        source="engineer.name",
+        read_only=True
+    )
+
+    class Meta:
+        model = MaintenanceNotification
+        fields = [
+            "id",
+            "title",
+            "message",
+            "event_type",
+            "ticket",
+            "ticket_number",
+            "engineer",
+            "engineer_name",
+            "is_read",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class MaintenanceNotificationDetailSerializer(serializers.ModelSerializer):
+    ticket_number = serializers.CharField(
+        source="ticket.ticket_number",
+        read_only=True
+    )
+    engineer_name = serializers.CharField(
+        source="engineer.name",
+        read_only=True
+    )
+    activity = serializers.CharField(
+        source="ticket_update.get_event_type_display",
+        read_only=True,
+        allow_null=True
+    )
+    remarks = serializers.CharField(
+        source="ticket_update.remarks",
+        read_only=True,
+        allow_null=True
+    )
+    activity_time = serializers.DateTimeField(
+        source="ticket_update.event_at",
+        read_only=True,
+        allow_null=True
+    )
+
+    class Meta:
+        model = MaintenanceNotification
+        fields = [
+            "id",
+            "title",
+            "message",
+            "event_type",
+            "ticket",
+            "ticket_number",
+            "engineer",
+            "engineer_name",
+            "ticket_update",
+            "activity",
+            "remarks",
+            "activity_time",
+            "details",
+            "is_read",
+            "created_at",
+        ]
+        read_only_fields = fields

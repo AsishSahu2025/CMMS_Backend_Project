@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import (
+    MaintenanceNotification,
     MaintenanceTicket,
     MaintenanceTicketUpdate,
     MaintenanceTicketAttachment,
@@ -398,3 +399,47 @@ class EngineerAssignmentHistoryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return True
+
+@admin.register(MaintenanceNotification)
+class MaintenanceNotificationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "title",
+        "ticket",
+        "engineer",
+        "event_type",
+        "is_read",
+        "created_at",
+    )
+
+    list_filter = (
+        "event_type",
+        "is_read",
+        "created_at",
+    )
+
+    search_fields = (
+        "title",
+        "message",
+        "ticket__ticket_number",
+        "engineer__name",
+        "engineer__email",
+    )
+
+    readonly_fields = (
+        "company",
+        "ticket",
+        "engineer",
+        "event_type",
+        "title",
+        "message",
+        "details",
+        "created_at",
+    )
+
+    ordering = ("-created_at",)
+
+    list_per_page = 25
+
+    def has_add_permission(self, request):
+        return False

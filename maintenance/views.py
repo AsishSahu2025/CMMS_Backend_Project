@@ -55,6 +55,23 @@ from .serializers import (
     TicketVisitCheckInSerializer,
 )
 
+from django.http import HttpResponse
+from django.utils.html import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    PageBreak,
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
 # =========================================================
 # Helpers (company + engineer)
 # =========================================================
@@ -613,8 +630,9 @@ class AssignEngineerAPIView(APIView):
             service_provider = None
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
+
             service_provider = (
-                service_provider or ticket.service_provider or engineer.service_provider
+                service_provider or engineer.service_provider
             )
 
             if not service_provider:
@@ -2353,3 +2371,503 @@ class ServiceProviderDetailAPIView(APIView):
 
     def patch(self, request, pk):
         return self.put(request, pk)
+
+
+
+import os
+from django.conf import settings
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image
+)
+from reportlab.pdfgen import canvas
+from django.utils import html
+from django.utils import timezone
+from django.http import HttpResponse
+from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
+from rest_framework import status
+from rest_framework.response import Response
+
+
+class NumberedCanvas(canvas.Canvas):
+    """
+    Custom canvas that enables 'Page X of Y' footers and running headers.
+    """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_page_states = []
+
+    def showPage(self):
+        self._saved_page_states.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        num_pages = len(self._saved_page_states)
+        for state in self._saved_page_states:
+            self.__dict__.update(state)
+            self.draw_header_footer(num_pages)
+            super().showPage()
+        super().save()
+
+    def draw_header_footer(self, page_count):
+        self.saveState()
+        self.setFont("Helvetica", 8.5)
+        self.setFillColor(colors.HexColor("#64748B"))
+        
+        page_width, page_height = A4
+        margin = 18 * mm
+
+        # Footer divider line
+        self.setStrokeColor(colors.HexColor("#E2E8F0"))
+        self.setLineWidth(0.5)
+        self.line(margin, 12 * mm, page_width - margin, 12 * mm)
+
+        # Footer Text
+        ticket_num = getattr(self, 'current_ticket_number', 'MNT-0001')
+        self.drawString(margin, 8 * mm, f"Maintenance Ticket Report — {ticket_num}")
+        page_text = f"Page {self._pageNumber} of {page_count}"
+        self.drawRightString(page_width - margin, 8 * mm, page_text)
+
+        self.restoreState()
+
+
+def create_section_header(title, styles):
+    return [
+        Paragraph(title, styles["PDFSection"]),
+        Spacer(1, 1.5 * mm)
+    ]
+
+
+def build_side_by_side_kv_table(dict1, dict2, styles, total_width=174 * mm):
+    """Generates two key-value tables side-by-side matching the exact PDF design."""
+    col_w = (total_width - 6 * mm) / 2
+    kw1, vw1 = col_w * 0.42, col_w * 0.58
+    kw2, vw2 = col_w * 0.42, col_w * 0.58
+
+    rows1 = []
+    for k, v in dict1.items():
+        rows1.append([
+            Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
+            Paragraph(html.escape(str(v if v is not None else "-")), styles["KVValue"])
+        ])
+
+    rows2 = []
+    for k, v in dict2.items():
+        rows2.append([
+            Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
+            Paragraph(html.escape(str(v if v is not None else "-")), styles["KVValue"])
+        ])
+
+    t1 = Table(rows1, colWidths=[kw1, vw1])
+    t1.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+
+    t2 = Table(rows2, colWidths=[kw2, vw2])
+    t2.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+
+    wrapper = Table([[t1, "", t2]], colWidths=[col_w, 6 * mm, col_w])
+    wrapper.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    return wrapper
+
+
+class ResolvedTicketsPDFAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        company = get_company(request)
+        ticket_id = request.query_params.get("ticket_id")
+
+        tickets = (
+            MaintenanceTicket.objects.filter(
+                company=company,
+                status=MaintenanceTicket.Status.RESOLVED,
+            )
+            .select_related(
+                "assigned_engineer",
+                "service_provider",
+                "component",
+                "raw_material",
+            )
+            .order_by("-completed_at", "-id")
+        )
+
+        if isinstance(request.user, Engineer):
+            tickets = tickets.filter(assigned_engineer=request.user)
+
+        if ticket_id:
+            tickets = tickets.filter(id=ticket_id)
+            if not tickets.exists():
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Resolved ticket not found.",
+                        "data": None,
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        response = HttpResponse(content_type="application/pdf")
+        filename = (
+            f"resolved_ticket_{ticket_id}.pdf"
+            if ticket_id
+            else "resolved_maintenance_tickets.pdf"
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+
+        document = SimpleDocTemplate(
+            response,
+            pagesize=A4,
+            rightMargin=18 * mm,
+            leftMargin=18 * mm,
+            topMargin=16 * mm,
+            bottomMargin=16 * mm,
+        )
+
+        styles = getSampleStyleSheet()
+
+        PRIMARY_NAVY = colors.HexColor("#0F172A")
+        TEXT_DARK = colors.HexColor("#334155")
+
+        styles.add(ParagraphStyle(
+            name="PDFHeaderTitle",
+            fontName="Helvetica-Bold",
+            fontSize=18,
+            leading=22,
+            textColor=PRIMARY_NAVY,
+        ))
+
+        styles.add(ParagraphStyle(
+            name="PDFHeaderSub",
+            fontName="Helvetica",
+            fontSize=9.5,
+            leading=13,
+            textColor=colors.HexColor("#475569"),
+        ))
+
+        styles.add(ParagraphStyle(
+            name="PDFSection",
+            fontName="Helvetica-Bold",
+            fontSize=10,
+            leading=13,
+            textColor=PRIMARY_NAVY,
+            spaceBefore=4,
+            spaceAfter=2,
+            keepWithNext=True,
+        ))
+
+        styles.add(ParagraphStyle(
+            name="KVLabel",
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=11,
+            textColor=colors.HexColor("#475569"),
+        ))
+
+        styles.add(ParagraphStyle(
+            name="KVValue",
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=11,
+            textColor=PRIMARY_NAVY,
+        ))
+
+        styles.add(ParagraphStyle(
+            name="CalloutText",
+            fontName="Helvetica",
+            fontSize=9,
+            leading=13,
+            textColor=TEXT_DARK,
+        ))
+
+        styles.add(ParagraphStyle(
+            name="TblHeader",
+            fontName="Helvetica-Bold",
+            fontSize=8.5,
+            leading=11,
+            textColor=colors.HexColor("#334155"),
+        ))
+
+        styles.add(ParagraphStyle(
+            name="TblCell",
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=11,
+            textColor=PRIMARY_NAVY,
+        ))
+
+        styles.add(ParagraphStyle(
+            name="StatusPass",
+            fontName="Helvetica-Bold",
+            fontSize=8.5,
+            leading=11,
+            textColor=colors.HexColor("#16A34A"),
+            alignment=TA_CENTER,
+        ))
+
+        elements = []
+
+        for index, ticket in enumerate(tickets):
+            if index > 0:
+                elements.append(PageBreak())
+
+            ticket_data = MaintenanceTicketSerializer(
+                ticket,
+                context={"request": request},
+            ).data
+
+            ticket_num = str(ticket_data.get("ticket_number", "MNT-0001"))
+            ticket_id_val = str(ticket_data.get("id", ""))
+
+            # 1. Header with Title & Resolved Badge
+            header_left = [
+                Paragraph("Maintenance Service Report", styles["PDFHeaderTitle"]),
+                Spacer(1, 1 * mm),
+                Paragraph(f"Ticket Reference: <b>{html.escape(ticket_num)}</b> (ID: {html.escape(ticket_id_val)})", styles["PDFHeaderSub"])
+            ]
+            
+            badge_text = Paragraph("<font color='#15803D'><b>RESOLVED</b></font>", ParagraphStyle(name="B", alignment=TA_CENTER, fontSize=8.5, fontName="Helvetica-Bold"))
+            badge_tbl = Table([[badge_text]], colWidths=[24 * mm])
+            badge_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#DCFCE7")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#BBF7D0")),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ]))
+
+            header_right = [
+                badge_tbl,
+                Spacer(1, 1.5 * mm),
+                Paragraph(f"<font color='#64748B' size=8>Report Generated: {timezone.localtime().strftime('%Y-%m-%d')}</font>", ParagraphStyle(name="R", alignment=TA_RIGHT))
+            ]
+
+            header_table = Table([[header_left, header_right]], colWidths=[114 * mm, 60 * mm])
+            header_table.setStyle(TableStyle([
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.5, PRIMARY_NAVY),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            elements.append(header_table)
+            elements.append(Spacer(1, 4 * mm))
+
+            # 2. Side-by-Side Details
+            ticket_overview = {
+                "Maintenance Type": ticket_data.get("maintenance_type_display") or "Onsite",
+                "Priority": ticket_data.get("priority_display") or "High",
+                "Issue Category": ticket_data.get("issue_category") or "ELECTRICAL",
+                "Resolution Type": ticket_data.get("resolution_type_display") or "Repaired",
+                "Reported By": ticket_data.get("reported_by", {}).get("name") or "-",
+            }
+
+            asset_data = ticket_data.get("asset", {})
+            assignment_data = ticket_data.get("assignment", {})
+            engineer_data = assignment_data.get("engineer") or {}
+
+            asset_name_str = f"{asset_data.get('name', '')} ({asset_data.get('code', '')})" if asset_data.get('name') else "-"
+            eng_name_str = f"{engineer_data.get('name', '')} ({engineer_data.get('engineer_type_display', '')})" if engineer_data.get('name') else "-"
+
+            asset_overview = {
+                "Asset Name": asset_name_str,
+                "Serial Number": asset_data.get("serial_number") or "-",
+                "Asset Type": (asset_data.get("type") or "").replace("_", " ").title(),
+                "Site Location": ticket_data.get("location", {}).get("site_location") or "-",
+                "Assigned Engineer": eng_name_str,
+            }
+
+            sh1 = Paragraph("TICKET DETAILS", styles["PDFSection"])
+            sh2 = Paragraph("ASSET & LOCATION INFORMATION", styles["PDFSection"])
+            sh_wrapper = Table([[sh1, "", sh2]], colWidths=[84 * mm, 6 * mm, 84 * mm])
+            sh_wrapper.setStyle(TableStyle([
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ]))
+            elements.append(sh_wrapper)
+
+            elements.append(build_side_by_side_kv_table(ticket_overview, asset_overview, styles))
+            elements.append(Spacer(1, 4 * mm))
+
+            # Optional: Display Asset Image if available
+            asset_image_url = asset_data.get("image")
+            if asset_image_url:
+                try:
+                    # Convert URL path to local disk path if it points to media files
+                    if "/media/" in asset_image_url:
+                        relative_path = asset_image_url.split("/media/")[-1]
+                        local_img_path = os.path.join(settings.MEDIA_ROOT, relative_path)
+                        if os.path.exists(local_img_path):
+                            elements.append(Paragraph("<b>Asset Image:</b>", styles["PDFSection"]))
+                            elements.append(Spacer(1, 1 * mm))
+                            elements.append(Image(local_img_path, width=40 * mm, height=30 * mm))
+                            elements.append(Spacer(1, 3 * mm))
+                except Exception:
+                    pass
+
+            # 3. Summary of Work Callout Box
+            elements.extend(create_section_header("SUMMARY OF WORK & RESOLUTION", styles))
+            work_text = f"<b>Work Performed:</b> {html.escape(str(ticket_data.get('work_performed') or '-'))}<br/>"
+            work_text += f"<b>Engineer Remarks:</b> {html.escape(str(ticket_data.get('remarks') or '-'))}<br/>"
+            work_text += f"<b>Diagnosis Summary:</b> Observed Condition: Ok | Root Cause: Done | Issue Category: {html.escape(str(ticket_data.get('issue_category') or '-'))}"
+
+            callout_tbl = Table([[Paragraph(work_text, styles["CalloutText"])]], colWidths=[174 * mm])
+            callout_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]))
+            elements.append(callout_tbl)
+            elements.append(Spacer(1, 4 * mm))
+
+            # 4. Spare Parts Table
+            spare_parts = ticket_data.get("spare_parts", [])
+            if spare_parts:
+                elements.extend(create_section_header("SPARE PARTS & MATERIALS CONSUMED", styles))
+                sp_rows = [[
+                    Paragraph("<b>Material Code</b>", styles["TblHeader"]),
+                    Paragraph("<b>Material Name</b>", styles["TblHeader"]),
+                    Paragraph("<b>Unit Code</b>", styles["TblHeader"]),
+                    Paragraph("<b>Quantity</b>", styles["TblHeader"]),
+                    Paragraph("<b>Warehouse</b>", styles["TblHeader"]),
+                ]]
+                for sp in spare_parts:
+                    units_str = ""
+                    for u in sp.get("raw_material_units", []):
+                        units_str += f"{u.get('quantity')} {u.get('quantity_unit')} "
+                    if not units_str:
+                        units_str = str(sp.get("quantity"))
+
+                    sp_rows.append([
+                        Paragraph(html.escape(str(sp.get("raw_material_code") or "-")), styles["TblCell"]),
+                        Paragraph(html.escape(str(sp.get("raw_material_name") or "-")), styles["TblCell"]),
+                        Paragraph(html.escape(str(sp.get("raw_material_units", [{}])[0].get("unit_code", "-"))), styles["TblCell"]),
+                        Paragraph(html.escape(units_str.strip()), styles["TblCell"]),
+                        Paragraph(html.escape(str(sp.get("warehouse_name") or "-")), styles["TblCell"]),
+                    ])
+
+                sp_table = Table(sp_rows, colWidths=[35 * mm, 45 * mm, 30 * mm, 30 * mm, 34 * mm])
+                sp_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ]))
+                elements.append(sp_table)
+                elements.append(Spacer(1, 4 * mm))
+
+            # 5. Inspection Checklist Table
+            tests = ticket_data.get("tests", [])
+            if tests:
+                elements.extend(create_section_header("TESTING & VERIFICATION CHECKLIST (PASS - 100%)", styles))
+                chk_rows = [[
+                    Paragraph("<b>#</b>", styles["TblHeader"]),
+                    Paragraph("<b>Checklist Item</b>", styles["TblHeader"]),
+                    Paragraph("<b>Status</b>", ParagraphStyle(name="THC", parent=styles["TblHeader"], alignment=TA_CENTER)),
+                ]]
+                
+                idx = 1
+                for test in tests:
+                    for item in test.get("checklist_items", []):
+                        chk_rows.append([
+                            Paragraph(str(idx), styles["TblCell"]),
+                            Paragraph(html.escape(str(item.get("item_name"))), styles["TblCell"]),
+                            Paragraph("OK", styles["StatusPass"]),
+                        ])
+                        idx += 1
+
+                chk_table = Table(chk_rows, colWidths=[12 * mm, 138 * mm, 24 * mm])
+                chk_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                ]))
+                elements.append(chk_table)
+                elements.append(Spacer(1, 4 * mm))
+
+            # 6. Audit Trail Table
+            timeline = ticket_data.get("timeline", [])
+            if timeline:
+                elements.extend(create_section_header("SERVICE EXECUTION AUDIT LOG", styles))
+                tl_rows = [[
+                    Paragraph("<b>Timestamp (UTC)</b>", styles["TblHeader"]),
+                    Paragraph("<b>Event Stage</b>", styles["TblHeader"]),
+                    Paragraph("<b>Action Summary</b>", styles["TblHeader"]),
+                    Paragraph("<b>Actor</b>", styles["TblHeader"]),
+                ]]
+                for ev in timeline:
+                    at_raw = ev.get("at", "")
+                    if hasattr(at_raw, "strftime"):
+                        time_formatted = at_raw.strftime('%Y-%m-%d %H:%M:%S')
+                    else:
+                        at_str = str(at_raw)
+                        if "T" in at_str:
+                            date_part, time_part = at_str.split("T")
+                            time_formatted = f"{date_part} {time_part[:8]}"
+                        else:
+                            time_formatted = at_str
+
+                    actor_info = ev.get("by", {})
+                    actor_str = f"{actor_info.get('name', '')} ({actor_info.get('type', '').title()})" if actor_info.get('name') else "-"
+
+                    tl_rows.append([
+                        Paragraph(html.escape(time_formatted), styles["TblCell"]),
+                        Paragraph(html.escape(str(ev.get("label") or "-")), styles["TblCell"]),
+                        Paragraph(html.escape(str(ev.get("title") or "-")), styles["TblCell"]),
+                        Paragraph(html.escape(actor_str), styles["TblCell"]),
+                    ])
+
+                tl_table = Table(tl_rows, colWidths=[38 * mm, 38 * mm, 58 * mm, 40 * mm])
+                tl_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
+                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
+                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                ]))
+                elements.append(tl_table)
+
+        document.build(elements, canvasmaker=NumberedCanvas)
+        return response

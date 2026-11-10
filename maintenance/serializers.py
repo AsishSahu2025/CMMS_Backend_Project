@@ -1295,6 +1295,7 @@ class TicketVisitSerializer(serializers.ModelSerializer):
 # Assign Engineer (supports In-house + Third-party)
 # =========================================================
 
+
 class AssignEngineerSerializer(serializers.Serializer):
     assigned_engineer = serializers.PrimaryKeyRelatedField(
         queryset=Engineer.objects.filter(is_active=True)
@@ -1327,12 +1328,15 @@ class AssignEngineerSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         request = self.context["request"]
+        ticket = self.context.get("ticket")
 
         engineer = attrs["assigned_engineer"]
         engineer_type = attrs["engineer_type"]
         service_provider = attrs.get("service_provider")
 
-        if engineer.company_id != request.user.id:
+        company_id = ticket.company_id if ticket else request.user.id
+
+        if engineer.company_id != company_id:
             raise serializers.ValidationError({
                 "assigned_engineer": "Engineer does not belong to your company."
             })
@@ -1343,6 +1347,7 @@ class AssignEngineerSerializer(serializers.Serializer):
             })
 
         if engineer_type == Engineer.EngineerType.IN_HOUSE:
+
             if service_provider:
                 raise serializers.ValidationError({
                     "service_provider": "Service provider is not allowed for an in-house engineer."
@@ -1351,12 +1356,9 @@ class AssignEngineerSerializer(serializers.Serializer):
             attrs["service_provider"] = None
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
-            ticket = self.context.get("ticket")
 
             service_provider = (
-                service_provider
-                or (ticket.service_provider if ticket else None)
-                or engineer.service_provider
+                service_provider or engineer.service_provider
             )
 
             if not service_provider:
@@ -1364,7 +1366,7 @@ class AssignEngineerSerializer(serializers.Serializer):
                     "service_provider": "Service provider is required for a third-party engineer."
                 })
 
-            if service_provider.company_id != request.user.id:
+            if service_provider.company_id != company_id:
                 raise serializers.ValidationError({
                     "service_provider": "Service provider does not belong to your company."
                 })
@@ -1377,6 +1379,7 @@ class AssignEngineerSerializer(serializers.Serializer):
             attrs["service_provider"] = service_provider
 
         return attrs
+
 
 
 # =========================================================
@@ -1523,18 +1526,10 @@ class MaintenanceTestAttemptSerializer(serializers.ModelSerializer):
 
 
 class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
-    engineer_name = serializers.CharField(
-        source="engineer.name",
-        read_only=True
-    )
-    engineer_email = serializers.EmailField(
-        source="engineer.email",
-        read_only=True
-    )
-    engineer_phone = serializers.CharField(
-        source="engineer.phone",
-        read_only=True
-    )
+    engineer_name = serializers.CharField(source="engineer.name", read_only=True)
+    engineer_email = serializers.EmailField(source="engineer.email",read_only=True)
+    engineer_phone = serializers.CharField(source="engineer.phone",read_only=True)
+    engineer_type = serializers.CharField(source="engineer.engineer_type", read_only=True)
     assigned_by_name = serializers.SerializerMethodField()
     assignment_status = serializers.SerializerMethodField()
 
@@ -1546,6 +1541,7 @@ class EngineerAssignmentHistorySerializer(serializers.ModelSerializer):
             "engineer_name",
             "engineer_email",
             "engineer_phone",
+            "engineer_type",
             "assigned_by",
             "assigned_by_name",
             "assigned_at",

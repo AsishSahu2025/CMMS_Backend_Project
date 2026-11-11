@@ -1,9 +1,12 @@
+
 from maintenance.models import MaintenanceNotification, MaintenanceTicketUpdate
 
 
 def create_maintenance_notification(ticket, event_type, engineer=None, details=None):
 
     event_labels = {
+        "ASSIGNED": "New ticket assigned",
+        "REASSIGNED": "Engineer assignment",
         "SITE_CHECK_IN": "Engineer activity",
         "SITE_CHECK_OUT": "Engineer activity",
         "DIAGNOSIS_STARTED": "Engineer activity",
@@ -12,7 +15,6 @@ def create_maintenance_notification(ticket, event_type, engineer=None, details=N
         "TEST_PASSED": "Engineer activity",
         "TEST_FAILED": "Engineer activity",
         "RESOLVED": "Ticket update",
-        "REASSIGNED": "Engineer assignment",
     }
 
     if event_type == MaintenanceTicketUpdate.EventType.ONSITE_VISIT:

@@ -4,6 +4,7 @@ from .views import (
     MaintenanceTicketListCreateAPIView,
     MaintenanceTicketDetailAPIView,
     AssignEngineerAPIView,
+    MarkAllNotificationsReadAPIView,
     ResolvedTicketsPDFAPIView,
     ServiceProviderDetailAPIView,
     ServiceProviderListCreateAPIView,
@@ -39,4 +40,5 @@ urlpatterns = [
     path("tickets/resolved/download/", ResolvedTicketsPDFAPIView.as_view(),name="resolved-tickets-pdf",),
     path("notifications/",MaintenanceNotificationListAPIView.as_view(),name="maintenance-notification-list",),
     path("notifications/<int:pk>/", MaintenanceNotificationDetailAPIView.as_view(), name="maintenance-notification-detail",),
+    path("notifications/mark-all-read/", MarkAllNotificationsReadAPIView.as_view(), name="mark-all-notifications-read",),
 ]

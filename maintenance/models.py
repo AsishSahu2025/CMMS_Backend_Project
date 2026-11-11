@@ -409,6 +409,7 @@ class MaintenanceNotification(models.Model):
         TEST_PASSED = "TEST_PASSED", "Test Passed"
         TEST_FAILED = "TEST_FAILED", "Test Failed"
         RESOLVED = "RESOLVED", "Ticket Resolved"
+        ASSIGNED = "ASSIGNED", "Ticket Assigned"
         REASSIGNED = "REASSIGNED", "Engineer Reassigned"
 
     company = models.ForeignKey(Company,on_delete=models.CASCADE,related_name="maintenance_notifications")

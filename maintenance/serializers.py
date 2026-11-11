@@ -390,30 +390,24 @@ class MaintenanceTicketListSerializer(serializers.ModelSerializer):
         ]
 
     def get_asset_image(self, obj):
-        request = self.context.get("request")
 
-        def build_absolute_url(file_field):
-            if not file_field:
-                return None
-            url = file_field.url
-            if request:
-                return request.build_absolute_uri(url)
-            return url
-
-        # Component image
         if obj.component_id:
             image_doc = (
                 obj.component.documents
-                .filter(document_type="IMAGE", is_active=True)
+                .filter(
+                    document_type="IMAGE",
+                    is_active=True
+                )
                 .order_by("-created_at")
                 .first()
             )
-            if image_doc and image_doc.document:
-                return build_absolute_url(image_doc.document)
 
-        # Raw Material image
-        if obj.raw_material_id and obj.raw_material.photo:
-            return build_absolute_url(obj.raw_material.photo)
+            if image_doc and image_doc.document:
+                return image_doc.document.url
+
+        if obj.raw_material_id:
+            if obj.raw_material.photo:
+                return obj.raw_material.photo.url
 
         return None
 

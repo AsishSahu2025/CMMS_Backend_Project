@@ -39,6 +39,7 @@ from .models import (
     ServiceProvider,
     TicketVisit,
     TicketSparePart,
+    MaintenanceNotification,
 )
 from .serializers import (
     MaintenanceTestAttemptSerializer,
@@ -73,7 +74,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 from maintenance.notification_service import create_maintenance_notification
-# ====================================================
+
+# ========================================================
 # Helpers (company + engineer)
 # =========================================================
 
@@ -241,8 +243,6 @@ class MaintenanceOverviewAPIView(APIView):
 # =========================================================
 # Ticket list and create
 # =========================================================
-
-
 class MaintenanceTicketListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -315,35 +315,36 @@ class MaintenanceTicketListCreateAPIView(APIView):
         )
 
         if isinstance(request.user, Engineer):
-            qs = qs.filter(assigned_engineer_id=request.user.id)
+            qs = qs.filter(assigned_engineer=request.user)
 
         maintenance_type = request.query_params.get("maintenance_type")
         if maintenance_type:
-            qs = qs.filter(maintenance_type=maintenance_type.upper())
+            qs = qs.filter(maintenance_type=maintenance_type.strip().upper())
 
         status_param = request.query_params.get("status")
         if status_param:
-            qs = qs.filter(status=status_param.upper())
+            qs = qs.filter(status=status_param.strip().upper())
 
         priority = request.query_params.get("priority")
         if priority:
-            qs = qs.filter(priority=priority.upper())
+            qs = qs.filter(priority=priority.strip().upper())
 
         date = request.query_params.get("date")
         if date:
             qs = qs.filter(reported_at__date=date)
 
         start_date = request.query_params.get("start_date")
-        end_date = request.query_params.get("end_date")
-
         if start_date:
             qs = qs.filter(reported_at__date__gte=start_date)
 
+        end_date = request.query_params.get("end_date")
         if end_date:
             qs = qs.filter(reported_at__date__lte=end_date)
 
         search = request.query_params.get("search")
         if search:
+            search = search.strip()
+
             qs = qs.filter(
                 Q(ticket_number__icontains=search)
                 | Q(site_location__icontains=search)
@@ -355,24 +356,45 @@ class MaintenanceTicketListCreateAPIView(APIView):
                 | Q(raw_material__code__icontains=search)
             )
 
-        unresolved_statuses = [
-            MaintenanceTicket.Status.RESOLVED,
-            MaintenanceTicket.Status.CANCELLED,
-        ]
-
-        total_qs = qs
         resolved_qs = qs.filter(status=MaintenanceTicket.Status.RESOLVED)
-        unresolved_qs = qs.exclude(status__in=unresolved_statuses)
 
-        total_count = total_qs.count()
+        cancelled_qs = qs.filter(status=MaintenanceTicket.Status.CANCELLED)
+
+        unresolved_qs = qs.exclude(
+            status__in=[
+                MaintenanceTicket.Status.RESOLVED,
+                MaintenanceTicket.Status.CANCELLED,
+            ]
+        )
+
+        total_count = qs.count()
         resolved_count = resolved_qs.count()
         unresolved_count = unresolved_qs.count()
+        cancelled_count = cancelled_qs.count()
 
-        total_data = MaintenanceTicketListSerializer(total_qs, many=True).data
+        total_data = MaintenanceTicketListSerializer(
+            qs,
+            many=True,
+            context={"request": request},
+        ).data
 
-        resolved_data = MaintenanceTicketListSerializer(resolved_qs, many=True).data
+        resolved_data = MaintenanceTicketListSerializer(
+            resolved_qs,
+            many=True,
+            context={"request": request},
+        ).data
 
-        unresolved_data = MaintenanceTicketListSerializer(unresolved_qs, many=True).data
+        unresolved_data = MaintenanceTicketListSerializer(
+            unresolved_qs,
+            many=True,
+            context={"request": request},
+        ).data
+
+        cancelled_data = MaintenanceTicketListSerializer(
+            cancelled_qs,
+            many=True,
+            context={"request": request},
+        ).data
 
         return Response(
             {
@@ -382,11 +404,13 @@ class MaintenanceTicketListCreateAPIView(APIView):
                     "total": total_count,
                     "resolved": resolved_count,
                     "unresolved": unresolved_count,
+                    "cancelled": cancelled_count,
                 },
                 "data": {
                     "total": total_data,
                     "resolved": resolved_data,
                     "unresolved": unresolved_data,
+                    "cancelled": cancelled_data,
                 },
             },
             status=status.HTTP_200_OK,
@@ -549,8 +573,6 @@ class MaintenanceTicketDetailAPIView(APIView):
 # =========================================================
 # Assign engineer (company only)
 # =========================================================
-
-
 class AssignEngineerAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -644,13 +666,11 @@ class AssignEngineerAPIView(APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
             service_provider = None
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
-
-            service_provider = (
-                service_provider or engineer.service_provider
-            )
+            service_provider = service_provider or engineer.service_provider
 
             if not service_provider:
                 return Response(
@@ -684,7 +704,12 @@ class AssignEngineerAPIView(APIView):
 
         previous_engineer = ticket.assigned_engineer
 
+        assignment_changed = (
+            previous_engineer is None or previous_engineer.id != engineer.id
+        )
+
         with transaction.atomic():
+
             assignment, changed = assign_ticket_to_engineer(
                 ticket=ticket,
                 new_engineer=engineer,
@@ -698,7 +723,7 @@ class AssignEngineerAPIView(APIView):
             ticket.expected_resolution_date = data.get("expected_resolution_date")
             ticket.assignment_remarks = data.get("assignment_remarks") or ""
 
-            if ticket.status in (
+            if not previous_engineer and ticket.status in (
                 MaintenanceTicket.Status.RAISED,
                 MaintenanceTicket.Status.UNDER_REVIEW,
             ):
@@ -716,8 +741,10 @@ class AssignEngineerAPIView(APIView):
                 ]
             )
 
-            if changed:
-                if previous_engineer and previous_engineer.id != engineer.id:
+            if assignment_changed:
+
+                if previous_engineer:
+
                     _log_update(
                         ticket,
                         MaintenanceTicketUpdate.EventType.REASSIGNED,
@@ -727,7 +754,22 @@ class AssignEngineerAPIView(APIView):
                         status_at_event=ticket.status,
                     )
 
-                elif not previous_engineer:
+                    notification = create_maintenance_notification(
+                        ticket=ticket,
+                        event_type=MaintenanceNotification.EventType.REASSIGNED,
+                        engineer=engineer,
+                        details={
+                            "activity": "Ticket reassigned",
+                            "title": "Maintenance ticket reassigned to you",
+                            "remarks": reason,
+                            "previous_engineer": previous_engineer.name,
+                            "assigned_engineer": engineer.name,
+                            "ticket_number": ticket.ticket_number,
+                        },
+                    )
+
+                else:
+
                     _log_update(
                         ticket,
                         MaintenanceTicketUpdate.EventType.ASSIGNED,
@@ -737,7 +779,25 @@ class AssignEngineerAPIView(APIView):
                         status_at_event=ticket.status,
                     )
 
+                    notification = create_maintenance_notification(
+                        ticket=ticket,
+                        event_type=MaintenanceNotification.EventType.ASSIGNED,
+                        engineer=engineer,
+                        details={
+                            "activity": "New ticket assigned",
+                            "title": "New maintenance ticket assigned to you",
+                            "remarks": reason,
+                            "assigned_engineer": engineer.name,
+                            "ticket_number": ticket.ticket_number,
+                        },
+                    )
+
+                print("NOTIFICATION CREATED:", notification.id)
+                print("NOTIFICATION ENGINEER:", notification.engineer_id)
+                print("NOTIFICATION EVENT:", notification.event_type)
+
             planned = data.get("planned_visit_date")
+
             if planned:
                 visit = (
                     TicketVisit.objects.filter(ticket=ticket)
@@ -750,6 +810,7 @@ class AssignEngineerAPIView(APIView):
                     if visit.visit_status == TicketVisit.VisitStatus.SCHEDULED:
                         visit.planned_visit_date = planned
                         visit.visit_location = ticket.site_location
+
                         visit.save(
                             update_fields=[
                                 "planned_visit_date",
@@ -2396,17 +2457,17 @@ class MaintenanceNotificationListAPIView(APIView):
     def get(self, request):
         company = get_company(request)
 
-        notifications = MaintenanceNotification.objects.filter(
-            company=company
-        ).select_related(
-            "ticket",
-            "engineer",
-        ).order_by("-created_at")
+        notifications = (
+            MaintenanceNotification.objects.filter(company=company)
+            .select_related(
+                "ticket",
+                "engineer",
+            )
+            .order_by("-created_at")
+        )
 
         if isinstance(request.user, Engineer):
-            notifications = notifications.filter(
-                engineer=request.user
-            )
+            notifications = notifications.filter(engineer=request.user)
 
         total_count = notifications.count()
         unread_count = notifications.filter(is_read=False).count()
@@ -2415,20 +2476,21 @@ class MaintenanceNotificationListAPIView(APIView):
         data = []
 
         for notification in notifications:
-            data.append({
-                "id": notification.id,
-                "ticket_id": notification.ticket_id,
-                "ticket_number": notification.ticket.ticket_number,
-                "title": notification.title,
-                "message": notification.message,
-                "event_type": notification.event_type,
-                "engineer": (
-                    notification.engineer.name
-                    if notification.engineer else None
-                ),
-                "is_read": notification.is_read,
-                "created_at": notification.created_at,
-            })
+            data.append(
+                {
+                    "id": notification.id,
+                    "ticket_id": notification.ticket_id,
+                    "ticket_number": notification.ticket.ticket_number,
+                    "title": notification.title,
+                    "message": notification.message,
+                    "event_type": notification.event_type,
+                    "engineer": (
+                        notification.engineer.name if notification.engineer else None
+                    ),
+                    "is_read": notification.is_read,
+                    "created_at": notification.created_at,
+                }
+            )
 
         return Response(
             {
@@ -2499,7 +2561,8 @@ class MaintenanceNotificationDetailAPIView(APIView):
                             "email": notification.engineer.email,
                             "phone": notification.engineer.phone,
                         }
-                        if notification.engineer else None
+                        if notification.engineer
+                        else None
                     ),
                     "details": notification.details,
                     "is_read": notification.is_read,
@@ -2508,8 +2571,36 @@ class MaintenanceNotificationDetailAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-    
-        
+
+class MarkAllNotificationsReadAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        company = get_company(request)
+
+        notifications = MaintenanceNotification.objects.filter(
+            company=company,
+            is_read=False
+        )
+
+        if isinstance(request.user, Engineer):
+            notifications = notifications.filter(
+                engineer=request.user
+            )
+
+        updated_count = notifications.update(is_read=True)
+
+        return Response(
+            {
+                "success": True,
+                "message": "All notifications marked as read.",
+                "data": {
+                    "updated_count": updated_count
+                }
+            },
+            status=status.HTTP_200_OK
+        )
+
 
 import os
 from django.conf import settings
@@ -2519,7 +2610,13 @@ from reportlab.lib.units import mm
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from reportlab.platypus import (
-    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    PageBreak,
+    Image,
 )
 from reportlab.pdfgen import canvas
 from django.utils import html
@@ -2535,6 +2632,7 @@ class NumberedCanvas(canvas.Canvas):
     """
     Custom canvas that enables 'Page X of Y' footers and running headers.
     """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
@@ -2555,7 +2653,7 @@ class NumberedCanvas(canvas.Canvas):
         self.saveState()
         self.setFont("Helvetica", 8.5)
         self.setFillColor(colors.HexColor("#64748B"))
-        
+
         page_width, page_height = A4
         margin = 18 * mm
 
@@ -2565,7 +2663,7 @@ class NumberedCanvas(canvas.Canvas):
         self.line(margin, 12 * mm, page_width - margin, 12 * mm)
 
         # Footer Text
-        ticket_num = getattr(self, 'current_ticket_number', 'MNT-0001')
+        ticket_num = getattr(self, "current_ticket_number", "MNT-0001")
         self.drawString(margin, 8 * mm, f"Maintenance Ticket Report — {ticket_num}")
         page_text = f"Page {self._pageNumber} of {page_count}"
         self.drawRightString(page_width - margin, 8 * mm, page_text)
@@ -2574,10 +2672,7 @@ class NumberedCanvas(canvas.Canvas):
 
 
 def create_section_header(title, styles):
-    return [
-        Paragraph(title, styles["PDFSection"]),
-        Spacer(1, 1.5 * mm)
-    ]
+    return [Paragraph(title, styles["PDFSection"]), Spacer(1, 1.5 * mm)]
 
 
 def build_side_by_side_kv_table(dict1, dict2, styles, total_width=174 * mm):
@@ -2588,48 +2683,68 @@ def build_side_by_side_kv_table(dict1, dict2, styles, total_width=174 * mm):
 
     rows1 = []
     for k, v in dict1.items():
-        rows1.append([
-            Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
-            Paragraph(html.escape(str(v if v is not None else "-")), styles["KVValue"])
-        ])
+        rows1.append(
+            [
+                Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
+                Paragraph(
+                    html.escape(str(v if v is not None else "-")), styles["KVValue"]
+                ),
+            ]
+        )
 
     rows2 = []
     for k, v in dict2.items():
-        rows2.append([
-            Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
-            Paragraph(html.escape(str(v if v is not None else "-")), styles["KVValue"])
-        ])
+        rows2.append(
+            [
+                Paragraph(f"<b>{html.escape(str(k))}</b>", styles["KVLabel"]),
+                Paragraph(
+                    html.escape(str(v if v is not None else "-")), styles["KVValue"]
+                ),
+            ]
+        )
 
     t1 = Table(rows1, colWidths=[kw1, vw1])
-    t1.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-    ]))
+    t1.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
 
     t2 = Table(rows2, colWidths=[kw2, vw2])
-    t2.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-    ]))
+    t2.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F8FAFC")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
 
     wrapper = Table([[t1, "", t2]], colWidths=[col_w, 6 * mm, col_w])
-    wrapper.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING", (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
+    wrapper.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
     return wrapper
 
 
@@ -2691,81 +2806,99 @@ class ResolvedTicketsPDFAPIView(APIView):
         PRIMARY_NAVY = colors.HexColor("#0F172A")
         TEXT_DARK = colors.HexColor("#334155")
 
-        styles.add(ParagraphStyle(
-            name="PDFHeaderTitle",
-            fontName="Helvetica-Bold",
-            fontSize=18,
-            leading=22,
-            textColor=PRIMARY_NAVY,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="PDFHeaderTitle",
+                fontName="Helvetica-Bold",
+                fontSize=18,
+                leading=22,
+                textColor=PRIMARY_NAVY,
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="PDFHeaderSub",
-            fontName="Helvetica",
-            fontSize=9.5,
-            leading=13,
-            textColor=colors.HexColor("#475569"),
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="PDFHeaderSub",
+                fontName="Helvetica",
+                fontSize=9.5,
+                leading=13,
+                textColor=colors.HexColor("#475569"),
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="PDFSection",
-            fontName="Helvetica-Bold",
-            fontSize=10,
-            leading=13,
-            textColor=PRIMARY_NAVY,
-            spaceBefore=4,
-            spaceAfter=2,
-            keepWithNext=True,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="PDFSection",
+                fontName="Helvetica-Bold",
+                fontSize=10,
+                leading=13,
+                textColor=PRIMARY_NAVY,
+                spaceBefore=4,
+                spaceAfter=2,
+                keepWithNext=True,
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="KVLabel",
-            fontName="Helvetica",
-            fontSize=8.5,
-            leading=11,
-            textColor=colors.HexColor("#475569"),
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="KVLabel",
+                fontName="Helvetica",
+                fontSize=8.5,
+                leading=11,
+                textColor=colors.HexColor("#475569"),
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="KVValue",
-            fontName="Helvetica",
-            fontSize=8.5,
-            leading=11,
-            textColor=PRIMARY_NAVY,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="KVValue",
+                fontName="Helvetica",
+                fontSize=8.5,
+                leading=11,
+                textColor=PRIMARY_NAVY,
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="CalloutText",
-            fontName="Helvetica",
-            fontSize=9,
-            leading=13,
-            textColor=TEXT_DARK,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="CalloutText",
+                fontName="Helvetica",
+                fontSize=9,
+                leading=13,
+                textColor=TEXT_DARK,
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="TblHeader",
-            fontName="Helvetica-Bold",
-            fontSize=8.5,
-            leading=11,
-            textColor=colors.HexColor("#334155"),
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="TblHeader",
+                fontName="Helvetica-Bold",
+                fontSize=8.5,
+                leading=11,
+                textColor=colors.HexColor("#334155"),
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="TblCell",
-            fontName="Helvetica",
-            fontSize=8.5,
-            leading=11,
-            textColor=PRIMARY_NAVY,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="TblCell",
+                fontName="Helvetica",
+                fontSize=8.5,
+                leading=11,
+                textColor=PRIMARY_NAVY,
+            )
+        )
 
-        styles.add(ParagraphStyle(
-            name="StatusPass",
-            fontName="Helvetica-Bold",
-            fontSize=8.5,
-            leading=11,
-            textColor=colors.HexColor("#16A34A"),
-            alignment=TA_CENTER,
-        ))
+        styles.add(
+            ParagraphStyle(
+                name="StatusPass",
+                fontName="Helvetica-Bold",
+                fontSize=8.5,
+                leading=11,
+                textColor=colors.HexColor("#16A34A"),
+                alignment=TA_CENTER,
+            )
+        )
 
         elements = []
 
@@ -2785,42 +2918,68 @@ class ResolvedTicketsPDFAPIView(APIView):
             header_left = [
                 Paragraph("Maintenance Service Report", styles["PDFHeaderTitle"]),
                 Spacer(1, 1 * mm),
-                Paragraph(f"Ticket Reference: <b>{html.escape(ticket_num)}</b> (ID: {html.escape(ticket_id_val)})", styles["PDFHeaderSub"])
+                Paragraph(
+                    f"Ticket Reference: <b>{html.escape(ticket_num)}</b> (ID: {html.escape(ticket_id_val)})",
+                    styles["PDFHeaderSub"],
+                ),
             ]
-            
-            badge_text = Paragraph("<font color='#15803D'><b>RESOLVED</b></font>", ParagraphStyle(name="B", alignment=TA_CENTER, fontSize=8.5, fontName="Helvetica-Bold"))
+
+            badge_text = Paragraph(
+                "<font color='#15803D'><b>RESOLVED</b></font>",
+                ParagraphStyle(
+                    name="B",
+                    alignment=TA_CENTER,
+                    fontSize=8.5,
+                    fontName="Helvetica-Bold",
+                ),
+            )
             badge_tbl = Table([[badge_text]], colWidths=[24 * mm])
-            badge_tbl.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#DCFCE7")),
-                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#BBF7D0")),
-                ("TOPPADDING", (0, 0), (-1, -1), 3),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-            ]))
+            badge_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#DCFCE7")),
+                        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#BBF7D0")),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                    ]
+                )
+            )
 
             header_right = [
                 badge_tbl,
                 Spacer(1, 1.5 * mm),
-                Paragraph(f"<font color='#64748B' size=8>Report Generated: {timezone.localtime().strftime('%Y-%m-%d')}</font>", ParagraphStyle(name="R", alignment=TA_RIGHT))
+                Paragraph(
+                    f"<font color='#64748B' size=8>Report Generated: {timezone.localtime().strftime('%Y-%m-%d')}</font>",
+                    ParagraphStyle(name="R", alignment=TA_RIGHT),
+                ),
             ]
 
-            header_table = Table([[header_left, header_right]], colWidths=[114 * mm, 60 * mm])
-            header_table.setStyle(TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("LINEBELOW", (0, 0), (-1, -1), 1.5, PRIMARY_NAVY),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-            ]))
+            header_table = Table(
+                [[header_left, header_right]], colWidths=[114 * mm, 60 * mm]
+            )
+            header_table.setStyle(
+                TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("LINEBELOW", (0, 0), (-1, -1), 1.5, PRIMARY_NAVY),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ]
+                )
+            )
             elements.append(header_table)
             elements.append(Spacer(1, 4 * mm))
 
             # 2. Side-by-Side Details
             ticket_overview = {
-                "Maintenance Type": ticket_data.get("maintenance_type_display") or "Onsite",
+                "Maintenance Type": ticket_data.get("maintenance_type_display")
+                or "Onsite",
                 "Priority": ticket_data.get("priority_display") or "High",
                 "Issue Category": ticket_data.get("issue_category") or "ELECTRICAL",
-                "Resolution Type": ticket_data.get("resolution_type_display") or "Repaired",
+                "Resolution Type": ticket_data.get("resolution_type_display")
+                or "Repaired",
                 "Reported By": ticket_data.get("reported_by", {}).get("name") or "-",
             }
 
@@ -2828,28 +2987,43 @@ class ResolvedTicketsPDFAPIView(APIView):
             assignment_data = ticket_data.get("assignment", {})
             engineer_data = assignment_data.get("engineer") or {}
 
-            asset_name_str = f"{asset_data.get('name', '')} ({asset_data.get('code', '')})" if asset_data.get('name') else "-"
-            eng_name_str = f"{engineer_data.get('name', '')} ({engineer_data.get('engineer_type_display', '')})" if engineer_data.get('name') else "-"
+            asset_name_str = (
+                f"{asset_data.get('name', '')} ({asset_data.get('code', '')})"
+                if asset_data.get("name")
+                else "-"
+            )
+            eng_name_str = (
+                f"{engineer_data.get('name', '')} ({engineer_data.get('engineer_type_display', '')})"
+                if engineer_data.get("name")
+                else "-"
+            )
 
             asset_overview = {
                 "Asset Name": asset_name_str,
                 "Serial Number": asset_data.get("serial_number") or "-",
                 "Asset Type": (asset_data.get("type") or "").replace("_", " ").title(),
-                "Site Location": ticket_data.get("location", {}).get("site_location") or "-",
+                "Site Location": ticket_data.get("location", {}).get("site_location")
+                or "-",
                 "Assigned Engineer": eng_name_str,
             }
 
             sh1 = Paragraph("TICKET DETAILS", styles["PDFSection"])
             sh2 = Paragraph("ASSET & LOCATION INFORMATION", styles["PDFSection"])
             sh_wrapper = Table([[sh1, "", sh2]], colWidths=[84 * mm, 6 * mm, 84 * mm])
-            sh_wrapper.setStyle(TableStyle([
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-            ]))
+            sh_wrapper.setStyle(
+                TableStyle(
+                    [
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                    ]
+                )
+            )
             elements.append(sh_wrapper)
 
-            elements.append(build_side_by_side_kv_table(ticket_overview, asset_overview, styles))
+            elements.append(
+                build_side_by_side_kv_table(ticket_overview, asset_overview, styles)
+            )
             elements.append(Spacer(1, 4 * mm))
 
             # Optional: Display Asset Image if available
@@ -2859,44 +3033,62 @@ class ResolvedTicketsPDFAPIView(APIView):
                     # Convert URL path to local disk path if it points to media files
                     if "/media/" in asset_image_url:
                         relative_path = asset_image_url.split("/media/")[-1]
-                        local_img_path = os.path.join(settings.MEDIA_ROOT, relative_path)
+                        local_img_path = os.path.join(
+                            settings.MEDIA_ROOT, relative_path
+                        )
                         if os.path.exists(local_img_path):
-                            elements.append(Paragraph("<b>Asset Image:</b>", styles["PDFSection"]))
+                            elements.append(
+                                Paragraph("<b>Asset Image:</b>", styles["PDFSection"])
+                            )
                             elements.append(Spacer(1, 1 * mm))
-                            elements.append(Image(local_img_path, width=40 * mm, height=30 * mm))
+                            elements.append(
+                                Image(local_img_path, width=40 * mm, height=30 * mm)
+                            )
                             elements.append(Spacer(1, 3 * mm))
                 except Exception:
                     pass
 
             # 3. Summary of Work Callout Box
-            elements.extend(create_section_header("SUMMARY OF WORK & RESOLUTION", styles))
+            elements.extend(
+                create_section_header("SUMMARY OF WORK & RESOLUTION", styles)
+            )
             work_text = f"<b>Work Performed:</b> {html.escape(str(ticket_data.get('work_performed') or '-'))}<br/>"
             work_text += f"<b>Engineer Remarks:</b> {html.escape(str(ticket_data.get('remarks') or '-'))}<br/>"
             work_text += f"<b>Diagnosis Summary:</b> Observed Condition: Ok | Root Cause: Done | Issue Category: {html.escape(str(ticket_data.get('issue_category') or '-'))}"
 
-            callout_tbl = Table([[Paragraph(work_text, styles["CalloutText"])]], colWidths=[174 * mm])
-            callout_tbl.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
-                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ]))
+            callout_tbl = Table(
+                [[Paragraph(work_text, styles["CalloutText"])]], colWidths=[174 * mm]
+            )
+            callout_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+                        ("TOPPADDING", (0, 0), (-1, -1), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ]
+                )
+            )
             elements.append(callout_tbl)
             elements.append(Spacer(1, 4 * mm))
 
             # 4. Spare Parts Table
             spare_parts = ticket_data.get("spare_parts", [])
             if spare_parts:
-                elements.extend(create_section_header("SPARE PARTS & MATERIALS CONSUMED", styles))
-                sp_rows = [[
-                    Paragraph("<b>Material Code</b>", styles["TblHeader"]),
-                    Paragraph("<b>Material Name</b>", styles["TblHeader"]),
-                    Paragraph("<b>Unit Code</b>", styles["TblHeader"]),
-                    Paragraph("<b>Quantity</b>", styles["TblHeader"]),
-                    Paragraph("<b>Warehouse</b>", styles["TblHeader"]),
-                ]]
+                elements.extend(
+                    create_section_header("SPARE PARTS & MATERIALS CONSUMED", styles)
+                )
+                sp_rows = [
+                    [
+                        Paragraph("<b>Material Code</b>", styles["TblHeader"]),
+                        Paragraph("<b>Material Name</b>", styles["TblHeader"]),
+                        Paragraph("<b>Unit Code</b>", styles["TblHeader"]),
+                        Paragraph("<b>Quantity</b>", styles["TblHeader"]),
+                        Paragraph("<b>Warehouse</b>", styles["TblHeader"]),
+                    ]
+                ]
                 for sp in spare_parts:
                     units_str = ""
                     for u in sp.get("raw_material_units", []):
@@ -2904,77 +3096,155 @@ class ResolvedTicketsPDFAPIView(APIView):
                     if not units_str:
                         units_str = str(sp.get("quantity"))
 
-                    sp_rows.append([
-                        Paragraph(html.escape(str(sp.get("raw_material_code") or "-")), styles["TblCell"]),
-                        Paragraph(html.escape(str(sp.get("raw_material_name") or "-")), styles["TblCell"]),
-                        Paragraph(html.escape(str(sp.get("raw_material_units", [{}])[0].get("unit_code", "-"))), styles["TblCell"]),
-                        Paragraph(html.escape(units_str.strip()), styles["TblCell"]),
-                        Paragraph(html.escape(str(sp.get("warehouse_name") or "-")), styles["TblCell"]),
-                    ])
+                    sp_rows.append(
+                        [
+                            Paragraph(
+                                html.escape(str(sp.get("raw_material_code") or "-")),
+                                styles["TblCell"],
+                            ),
+                            Paragraph(
+                                html.escape(str(sp.get("raw_material_name") or "-")),
+                                styles["TblCell"],
+                            ),
+                            Paragraph(
+                                html.escape(
+                                    str(
+                                        sp.get("raw_material_units", [{}])[0].get(
+                                            "unit_code", "-"
+                                        )
+                                    )
+                                ),
+                                styles["TblCell"],
+                            ),
+                            Paragraph(
+                                html.escape(units_str.strip()), styles["TblCell"]
+                            ),
+                            Paragraph(
+                                html.escape(str(sp.get("warehouse_name") or "-")),
+                                styles["TblCell"],
+                            ),
+                        ]
+                    )
 
-                sp_table = Table(sp_rows, colWidths=[35 * mm, 45 * mm, 30 * mm, 30 * mm, 34 * mm])
-                sp_table.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
-                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ]))
+                sp_table = Table(
+                    sp_rows, colWidths=[35 * mm, 45 * mm, 30 * mm, 30 * mm, 34 * mm]
+                )
+                sp_table.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+                            (
+                                "LINEABOVE",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            (
+                                "LINEBELOW",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ]
+                    )
+                )
                 elements.append(sp_table)
                 elements.append(Spacer(1, 4 * mm))
 
             # 5. Inspection Checklist Table
             tests = ticket_data.get("tests", [])
             if tests:
-                elements.extend(create_section_header("TESTING & VERIFICATION CHECKLIST (PASS - 100%)", styles))
-                chk_rows = [[
-                    Paragraph("<b>#</b>", styles["TblHeader"]),
-                    Paragraph("<b>Checklist Item</b>", styles["TblHeader"]),
-                    Paragraph("<b>Status</b>", ParagraphStyle(name="THC", parent=styles["TblHeader"], alignment=TA_CENTER)),
-                ]]
-                
+                elements.extend(
+                    create_section_header(
+                        "TESTING & VERIFICATION CHECKLIST (PASS - 100%)", styles
+                    )
+                )
+                chk_rows = [
+                    [
+                        Paragraph("<b>#</b>", styles["TblHeader"]),
+                        Paragraph("<b>Checklist Item</b>", styles["TblHeader"]),
+                        Paragraph(
+                            "<b>Status</b>",
+                            ParagraphStyle(
+                                name="THC",
+                                parent=styles["TblHeader"],
+                                alignment=TA_CENTER,
+                            ),
+                        ),
+                    ]
+                ]
+
                 idx = 1
                 for test in tests:
                     for item in test.get("checklist_items", []):
-                        chk_rows.append([
-                            Paragraph(str(idx), styles["TblCell"]),
-                            Paragraph(html.escape(str(item.get("item_name"))), styles["TblCell"]),
-                            Paragraph("OK", styles["StatusPass"]),
-                        ])
+                        chk_rows.append(
+                            [
+                                Paragraph(str(idx), styles["TblCell"]),
+                                Paragraph(
+                                    html.escape(str(item.get("item_name"))),
+                                    styles["TblCell"],
+                                ),
+                                Paragraph("OK", styles["StatusPass"]),
+                            ]
+                        )
                         idx += 1
 
                 chk_table = Table(chk_rows, colWidths=[12 * mm, 138 * mm, 24 * mm])
-                chk_table.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
-                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3.5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("ALIGN", (2, 0), (2, -1), "CENTER"),
-                ]))
+                chk_table.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+                            (
+                                "LINEABOVE",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            (
+                                "LINEBELOW",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+                            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                            ("ALIGN", (2, 0), (2, -1), "CENTER"),
+                        ]
+                    )
+                )
                 elements.append(chk_table)
                 elements.append(Spacer(1, 4 * mm))
 
             # 6. Audit Trail Table
             timeline = ticket_data.get("timeline", [])
             if timeline:
-                elements.extend(create_section_header("SERVICE EXECUTION AUDIT LOG", styles))
-                tl_rows = [[
-                    Paragraph("<b>Timestamp (UTC)</b>", styles["TblHeader"]),
-                    Paragraph("<b>Event Stage</b>", styles["TblHeader"]),
-                    Paragraph("<b>Action Summary</b>", styles["TblHeader"]),
-                    Paragraph("<b>Actor</b>", styles["TblHeader"]),
-                ]]
+                elements.extend(
+                    create_section_header("SERVICE EXECUTION AUDIT LOG", styles)
+                )
+                tl_rows = [
+                    [
+                        Paragraph("<b>Timestamp (UTC)</b>", styles["TblHeader"]),
+                        Paragraph("<b>Event Stage</b>", styles["TblHeader"]),
+                        Paragraph("<b>Action Summary</b>", styles["TblHeader"]),
+                        Paragraph("<b>Actor</b>", styles["TblHeader"]),
+                    ]
+                ]
                 for ev in timeline:
                     at_raw = ev.get("at", "")
                     if hasattr(at_raw, "strftime"):
-                        time_formatted = at_raw.strftime('%Y-%m-%d %H:%M:%S')
+                        time_formatted = at_raw.strftime("%Y-%m-%d %H:%M:%S")
                     else:
                         at_str = str(at_raw)
                         if "T" in at_str:
@@ -2984,27 +3254,58 @@ class ResolvedTicketsPDFAPIView(APIView):
                             time_formatted = at_str
 
                     actor_info = ev.get("by", {})
-                    actor_str = f"{actor_info.get('name', '')} ({actor_info.get('type', '').title()})" if actor_info.get('name') else "-"
+                    actor_str = (
+                        f"{actor_info.get('name', '')} ({actor_info.get('type', '').title()})"
+                        if actor_info.get("name")
+                        else "-"
+                    )
 
-                    tl_rows.append([
-                        Paragraph(html.escape(time_formatted), styles["TblCell"]),
-                        Paragraph(html.escape(str(ev.get("label") or "-")), styles["TblCell"]),
-                        Paragraph(html.escape(str(ev.get("title") or "-")), styles["TblCell"]),
-                        Paragraph(html.escape(actor_str), styles["TblCell"]),
-                    ])
+                    tl_rows.append(
+                        [
+                            Paragraph(html.escape(time_formatted), styles["TblCell"]),
+                            Paragraph(
+                                html.escape(str(ev.get("label") or "-")),
+                                styles["TblCell"],
+                            ),
+                            Paragraph(
+                                html.escape(str(ev.get("title") or "-")),
+                                styles["TblCell"],
+                            ),
+                            Paragraph(html.escape(actor_str), styles["TblCell"]),
+                        ]
+                    )
 
-                tl_table = Table(tl_rows, colWidths=[38 * mm, 38 * mm, 58 * mm, 40 * mm])
-                tl_table.setStyle(TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
-                    ("LINEABOVE", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.HexColor("#CBD5E1")),
-                    ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                ]))
+                tl_table = Table(
+                    tl_rows, colWidths=[38 * mm, 38 * mm, 58 * mm, 40 * mm]
+                )
+                tl_table.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F8FAFC")),
+                            (
+                                "LINEABOVE",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            (
+                                "LINEBELOW",
+                                (0, 0),
+                                (-1, 0),
+                                0.8,
+                                colors.HexColor("#CBD5E1"),
+                            ),
+                            ("GRID", (0, 1), (-1, -1), 0.4, colors.HexColor("#F1F5F9")),
+                            ("TOPPADDING", (0, 0), (-1, -1), 3),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                        ]
+                    )
+                )
                 elements.append(tl_table)
 
         document.build(elements, canvasmaker=NumberedCanvas)
         return response
+

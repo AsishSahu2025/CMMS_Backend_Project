@@ -106,7 +106,6 @@ urlpatterns = [
     path("stock/restore/<int:pk>/", ComponentWarehouseStockRestoreAPIView.as_view()),
     path("warehouse-stock/export/<int:component_id>/", ComponentWarehouseStockExportAPIView.as_view()),
     path("transfer/", ComponentTransferAPIView.as_view()),
-
     path("stock-in/", ComponentStockInAPIView.as_view()),
     path("stock-out/", ComponentStockOutAPIView.as_view()),
 

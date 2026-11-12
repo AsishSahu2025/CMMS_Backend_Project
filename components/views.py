@@ -3942,9 +3942,8 @@ class ComponentSerialListAPIView(BaseAPIView):
             status=status.HTTP_200_OK,
         )
 
-
 # =======================================================
-#   GOODS ISSUES API
+#                   GOODS ISSUES API
 # =======================================================
 class ComponentGoodsIssueAPIView(BaseAPIView):
 

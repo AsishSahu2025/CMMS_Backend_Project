@@ -70,12 +70,10 @@ class CompanySerializer(serializers.ModelSerializer):
 
         return value
 
-
-
 class EngineerSerializer(serializers.ModelSerializer):
 
     service_provider = serializers.PrimaryKeyRelatedField(
-        queryset=ServiceProvider.objects.filter(is_active=True),
+        queryset=ServiceProvider.objects.none(),
         required=False,
         allow_null=True,
     )
@@ -96,22 +94,44 @@ class EngineerSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "password",
-            "profile_photo",      
-            "profile_photo_url",    
+            "profile_photo",
+            "profile_photo_url",
             "engineer_type",
             "service_provider",
             "is_active",
             "created_at",
         ]
-        read_only_fields = ["id", "created_at"]
+
+        read_only_fields = [
+            "id",
+            "created_at",
+            "profile_photo_url",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        company = self.context.get("company")
+
+        if company:
+            self.fields["service_provider"].queryset = (
+                ServiceProvider.objects.filter(
+                    company=company,
+                    is_active=True,
+                )
+            )
 
     def get_profile_photo_url(self, obj):
         request = self.context.get("request")
+
         if obj.profile_photo:
             url = obj.profile_photo.url
+
             if request:
                 return request.build_absolute_uri(url)
+
             return url
+
         return None
 
     def validate_phone(self, value):
@@ -157,7 +177,30 @@ class EngineerSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        request = self.context.get("request")
         company = self.context["company"]
+
+        if isinstance(request.user, Engineer):
+            restricted_fields = {
+                "password",
+                "engineer_type",
+                "service_provider",
+                "is_active",
+            }
+
+            submitted_fields = set(self.initial_data.keys())
+            restricted_submitted = (
+                submitted_fields & restricted_fields
+            )
+
+            if restricted_submitted:
+                raise serializers.ValidationError({
+                    field: "You are not allowed to update this field."
+                    for field in restricted_submitted
+                })
+
+        if attrs.get("password") == "":
+            attrs.pop("password", None)
 
         engineer_type = attrs.get(
             "engineer_type",
@@ -171,25 +214,28 @@ class EngineerSerializer(serializers.ModelSerializer):
 
         if engineer_type == Engineer.EngineerType.IN_HOUSE:
             if service_provider:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Service provider is not allowed for an in-house engineer."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": (
+                        "Service provider is not allowed "
+                        "for an in-house engineer."
+                    )
+                })
 
         elif engineer_type == Engineer.EngineerType.THIRD_PARTY:
             if not service_provider:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Service provider is required for a third-party engineer."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": (
+                        "Service provider is required "
+                        "for a third-party engineer."
+                    )
+                })
 
             if service_provider.company_id != company.id:
-                raise serializers.ValidationError(
-                    {
-                        "service_provider": "Service provider does not belong to your company."
-                    }
-                )
+                raise serializers.ValidationError({
+                    "service_provider": (
+                        "Service provider does not belong "
+                        "to your company."
+                    )
+                })
 
         return attrs

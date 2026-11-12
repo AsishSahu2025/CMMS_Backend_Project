@@ -799,10 +799,17 @@ class EngineerListCreateAPIView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
-
+# =========================================================
+#                      ENGINEER DETAIL
+# =========================================================
 class EngineerDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     def get(self, request, pk):
         company = get_user_company(request.user)
@@ -816,9 +823,24 @@ class EngineerDetailAPIView(APIView):
             company=company,
         )
 
+        if (
+            isinstance(request.user, Engineer)
+            and request.user.id != engineer.id
+        ):
+            return Response(
+                {
+                    "success": False,
+                    "message": "You can only view your own profile.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = EngineerSerializer(
             engineer,
-            context={"company": company, "request": request},
+            context={
+                "company": company,
+                "request": request,
+            },
         )
 
         return Response(
@@ -833,7 +855,16 @@ class EngineerDetailAPIView(APIView):
     def put(self, request, pk):
         company = get_user_company(request.user)
 
-        if isinstance(request.user, Engineer) and request.user.id != pk:
+        engineer = get_object_or_404(
+            Engineer,
+            pk=pk,
+            company=company,
+        )
+
+        if (
+            isinstance(request.user, Engineer)
+            and request.user.id != engineer.id
+        ):
             return Response(
                 {
                     "success": False,
@@ -842,17 +873,14 @@ class EngineerDetailAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        engineer = get_object_or_404(
-            Engineer,
-            pk=pk,
-            company=company,
-        )
-
         serializer = EngineerSerializer(
             engineer,
             data=request.data,
             partial=True,
-            context={"company": company, "request": request},
+            context={
+                "company": company,
+                "request": request,
+            },
         )
 
         serializer.is_valid(raise_exception=True)
@@ -869,6 +897,11 @@ class EngineerDetailAPIView(APIView):
 
     def patch(self, request, pk):
         return self.put(request, pk)
+
+
+# ========================================================
+#                     ENGINEER FORGOT PASSWORD
+# ========================================================
 
 class EngineerForgotPasswordView(APIView):
     permission_classes = [AllowAny]
@@ -890,7 +923,7 @@ class EngineerForgotPasswordView(APIView):
         email = email.strip().lower()
 
         engineer = Engineer.objects.filter(
-            email__iexact=email,
+            email__iexact=email,   
             is_active=True
         ).order_by("-id").first()
 
@@ -930,6 +963,9 @@ class EngineerForgotPasswordView(APIView):
             status=status.HTTP_200_OK
         )
 
+# =========================================================
+#                     ENGINEER RESET PASSWORD
+# =========================================================
 
 class EngineerResetPasswordView(APIView):
     permission_classes = [AllowAny]
@@ -1037,6 +1073,9 @@ class EngineerResetPasswordView(APIView):
             status=status.HTTP_200_OK
         )
 
+# =========================================================
+#                     ENGINEER FORGOT PASSWORD
+# =========================================================
 class EngineerForgotPasswordView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -1097,7 +1136,9 @@ class EngineerForgotPasswordView(APIView):
             status=status.HTTP_200_OK
         )
 
-
+# =========================================================
+#                     ENGINEER RESET PASSWORD
+# =========================================================
 class EngineerResetPasswordView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []

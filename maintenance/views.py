@@ -1,32 +1,63 @@
-from decimal import Decimal
+import os
 import json
 
+from decimal import Decimal
+
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q, OuterRef, Prefetch, Subquery
 from django.db.models.functions import TruncDate
-from django.utils import timezone
+from django.http import HttpResponse
+from django.utils import html, timezone
+from django.utils.html import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    PageBreak,
+    Image,
+)
+
 from rest_framework import request, serializers, status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.generics import get_object_or_404
+from rest_framework.parsers import (
+    JSONParser,
+    MultiPartParser,
+    FormParser,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.generics import get_object_or_404
-from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
-from rest_framework.exceptions import PermissionDenied
+
 from components.models import (
     Component,
     ComponentSerial,
     ComponentStockMovement,
     ComponentWarehouseStock,
 )
+
 from maintenance.service import assign_ticket_to_engineer
+from maintenance.notification_service import create_maintenance_notification
+
 from organizations.models import Company, Engineer
+
 from raw_materials.models import (
     RawMaterial,
     RawMaterialStockMovement,
     RawMaterialUnit,
     RawMaterialWarehouseStock,
 )
-from warehouses.models import Warehouse
+
 from warehouses.models import Warehouse
 
 from .models import (
@@ -39,8 +70,8 @@ from .models import (
     ServiceProvider,
     TicketVisit,
     TicketSparePart,
-    MaintenanceNotification,
 )
+
 from .serializers import (
     MaintenanceTestAttemptSerializer,
     MaintenanceTicketListSerializer,
@@ -57,24 +88,6 @@ from .serializers import (
     TicketVisitCheckInSerializer,
 )
 
-from django.http import HttpResponse
-from django.utils.html import escape
-
-from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import mm
-from reportlab.platypus import (
-    PageBreak,
-    SimpleDocTemplate,
-    Paragraph,
-    Spacer,
-    Table,
-    TableStyle,
-)
-from maintenance.notification_service import create_maintenance_notification
-
 # ========================================================
 # Helpers (company + engineer)
 # =========================================================
@@ -86,10 +99,8 @@ def get_company(request):
         return user.company
     return user
 
-
 def company_for_log(request):
     return get_company(request)
-
 
 def get_ticket_for_user(request, pk, engineer_must_be_assigned=False):
     company = get_company(request)
@@ -99,7 +110,6 @@ def get_ticket_for_user(request, pk, engineer_must_be_assigned=False):
         if ticket.assigned_engineer_id != request.user.id:
             raise PermissionDenied("This ticket is not assigned to you.")
     return ticket
-
 
 def _log_update(
     ticket,
@@ -238,7 +248,6 @@ class MaintenanceOverviewAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
 
 # =========================================================
 # Ticket list and create
@@ -468,6 +477,7 @@ class MaintenanceTicketListCreateAPIView(APIView):
 class MaintenanceTicketDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    
     def get(self, request, pk):
         ticket = get_ticket_for_user(
             request,
@@ -486,7 +496,13 @@ class MaintenanceTicketDetailAPIView(APIView):
                 "reported_by",
             )
             .prefetch_related(
-                "updates",
+                Prefetch(
+                    "updates",
+                    queryset=MaintenanceTicketUpdate.objects.select_related(
+                        "performed_by",
+                        "performed_by_engineer",
+                    ).order_by("event_at", "id"),
+                ),
                 "attachments",
                 "visits",
                 "assignment_history__engineer",
@@ -522,6 +538,7 @@ class MaintenanceTicketDetailAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
     def patch(self, request, pk):
         if isinstance(request.user, Engineer):
@@ -571,7 +588,7 @@ class MaintenanceTicketDetailAPIView(APIView):
 
 
 # =========================================================
-# Assign engineer (company only)
+#           Assign engineer (company only)
 # =========================================================
 class AssignEngineerAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -717,6 +734,7 @@ class AssignEngineerAPIView(APIView):
                 reason=reason,
             )
 
+            ticket.assigned_engineer = engineer
             ticket.engineer_type = engineer_type
             ticket.service_provider = service_provider
             ticket.planned_visit_date = data.get("planned_visit_date")
@@ -741,12 +759,10 @@ class AssignEngineerAPIView(APIView):
                 ]
             )
 
-            
             if assignment_changed:
 
                 if previous_engineer:
 
-                    # Log reassignment in ticket timeline
                     _log_update(
                         ticket,
                         MaintenanceTicketUpdate.EventType.REASSIGNED,
@@ -756,7 +772,6 @@ class AssignEngineerAPIView(APIView):
                         status_at_event=ticket.status,
                     )
 
-                    # Notify only the newly assigned engineer
                     notification = create_maintenance_notification(
                         ticket=ticket,
                         event_type=MaintenanceNotification.EventType.REASSIGNED,
@@ -797,10 +812,9 @@ class AssignEngineerAPIView(APIView):
                         },
                     )
 
-                print("NOTIFICATION CREATED:", notification.id)
-                print("NOTIFICATION ENGINEER:", notification.engineer_id)
-                print("NOTIFICATION EVENT:", notification.event_type)
-
+                print("🔔 NOTIFICATION CREATED:", notification.id)
+                print("👷 NOTIFICATION ENGINEER:", notification.engineer_id)
+                print("📌 NOTIFICATION EVENT:", notification.event_type)
 
             planned = data.get("planned_visit_date")
 
@@ -856,7 +870,6 @@ class AssignEngineerAPIView(APIView):
 # =========================================================
 # Visit check-in (assigned engineer or company)
 # =========================================================
-
 
 class TicketVisitCheckInAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -2464,9 +2477,7 @@ class MaintenanceNotificationListAPIView(APIView):
         company = get_company(request)
 
         notifications = (
-            MaintenanceNotification.objects.filter(
-                company=company
-            )
+            MaintenanceNotification.objects.filter(company=company)
             .select_related(
                 "ticket",
                 "engineer",
@@ -2476,7 +2487,11 @@ class MaintenanceNotificationListAPIView(APIView):
 
         if isinstance(request.user, Engineer):
             notifications = notifications.filter(
-                engineer=request.user
+                engineer=request.user,
+                event_type__in=[
+                    MaintenanceNotification.EventType.ASSIGNED,
+                    MaintenanceNotification.EventType.REASSIGNED,
+                ],
             )
         else:
             notifications = notifications.exclude(
@@ -2487,12 +2502,8 @@ class MaintenanceNotificationListAPIView(APIView):
             )
 
         total_count = notifications.count()
-        unread_count = notifications.filter(
-            is_read=False
-        ).count()
-        read_count = notifications.filter(
-            is_read=True
-        ).count()
+        unread_count = notifications.filter(is_read=False).count()
+        read_count = notifications.filter(is_read=True).count()
 
         data = []
 
@@ -2506,8 +2517,7 @@ class MaintenanceNotificationListAPIView(APIView):
                     "message": notification.message,
                     "event_type": notification.event_type,
                     "engineer": (
-                        notification.engineer.name
-                        if notification.engineer else None
+                        notification.engineer.name if notification.engineer else None
                     ),
                     "is_read": notification.is_read,
                     "created_at": notification.created_at,
@@ -2594,6 +2604,7 @@ class MaintenanceNotificationDetailAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
+
 class MarkAllNotificationsReadAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2601,14 +2612,11 @@ class MarkAllNotificationsReadAPIView(APIView):
         company = get_company(request)
 
         notifications = MaintenanceNotification.objects.filter(
-            company=company,
-            is_read=False
+            company=company, is_read=False
         )
 
         if isinstance(request.user, Engineer):
-            notifications = notifications.filter(
-                engineer=request.user
-            )
+            notifications = notifications.filter(engineer=request.user)
 
         updated_count = notifications.update(is_read=True)
 
@@ -2616,44 +2624,13 @@ class MarkAllNotificationsReadAPIView(APIView):
             {
                 "success": True,
                 "message": "All notifications marked as read.",
-                "data": {
-                    "updated_count": updated_count
-                }
+                "data": {"updated_count": updated_count},
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
 
 
-import os
-from django.conf import settings
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.units import mm
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
-from reportlab.platypus import (
-    SimpleDocTemplate,
-    Paragraph,
-    Spacer,
-    Table,
-    TableStyle,
-    PageBreak,
-    Image,
-)
-from reportlab.pdfgen import canvas
-from django.utils import html
-from django.utils import timezone
-from django.http import HttpResponse
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
-from rest_framework import status
-from rest_framework.response import Response
-
-
 class NumberedCanvas(canvas.Canvas):
-    """
-    Custom canvas that enables 'Page X of Y' footers and running headers.
-    """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -3330,4 +3307,3 @@ class ResolvedTicketsPDFAPIView(APIView):
 
         document.build(elements, canvasmaker=NumberedCanvas)
         return response
-

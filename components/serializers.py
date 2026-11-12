@@ -357,7 +357,7 @@ class ComponentStockMovementSerializer(serializers.ModelSerializer):
 
 
 # ===================================================
-#           Product Component Usage (consume stock)
+#        Product Component Usage (consume stock)
 # ===================================================
 class ProductComponentUsageSerializer(serializers.Serializer):
     component = serializers.PrimaryKeyRelatedField(queryset=Component.objects.all())

@@ -2457,7 +2457,6 @@ class ServiceProviderDetailAPIView(APIView):
         return self.put(request, pk)
 
 
-
 class MaintenanceNotificationListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2465,7 +2464,9 @@ class MaintenanceNotificationListAPIView(APIView):
         company = get_company(request)
 
         notifications = (
-            MaintenanceNotification.objects.filter(company=company)
+            MaintenanceNotification.objects.filter(
+                company=company
+            )
             .select_related(
                 "ticket",
                 "engineer",
@@ -2478,14 +2479,20 @@ class MaintenanceNotificationListAPIView(APIView):
                 engineer=request.user
             )
         else:
-
-            notifications = notifications.filter(
-                engineer__isnull=True
+            notifications = notifications.exclude(
+                event_type__in=[
+                    MaintenanceNotification.EventType.ASSIGNED,
+                    MaintenanceNotification.EventType.REASSIGNED,
+                ]
             )
 
         total_count = notifications.count()
-        unread_count = notifications.filter(is_read=False).count()
-        read_count = notifications.filter(is_read=True).count()
+        unread_count = notifications.filter(
+            is_read=False
+        ).count()
+        read_count = notifications.filter(
+            is_read=True
+        ).count()
 
         data = []
 
@@ -2520,6 +2527,7 @@ class MaintenanceNotificationListAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
 
 class MaintenanceNotificationDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]

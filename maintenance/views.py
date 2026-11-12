@@ -741,10 +741,12 @@ class AssignEngineerAPIView(APIView):
                 ]
             )
 
+            
             if assignment_changed:
 
                 if previous_engineer:
 
+                    # Log reassignment in ticket timeline
                     _log_update(
                         ticket,
                         MaintenanceTicketUpdate.EventType.REASSIGNED,
@@ -754,13 +756,15 @@ class AssignEngineerAPIView(APIView):
                         status_at_event=ticket.status,
                     )
 
+                    # Notify only the newly assigned engineer
                     notification = create_maintenance_notification(
                         ticket=ticket,
                         event_type=MaintenanceNotification.EventType.REASSIGNED,
                         engineer=engineer,
                         details={
-                            "activity": "Ticket reassigned",
+                            "activity": "Ticket Reassigned",
                             "title": "Maintenance ticket reassigned to you",
+                            "message": f"{ticket.ticket_number} has been reassigned to you.",
                             "remarks": reason,
                             "previous_engineer": previous_engineer.name,
                             "assigned_engineer": engineer.name,
@@ -784,8 +788,9 @@ class AssignEngineerAPIView(APIView):
                         event_type=MaintenanceNotification.EventType.ASSIGNED,
                         engineer=engineer,
                         details={
-                            "activity": "New ticket assigned",
+                            "activity": "New Ticket Assigned",
                             "title": "New maintenance ticket assigned to you",
+                            "message": f"{ticket.ticket_number} has been assigned to you.",
                             "remarks": reason,
                             "assigned_engineer": engineer.name,
                             "ticket_number": ticket.ticket_number,
@@ -795,6 +800,7 @@ class AssignEngineerAPIView(APIView):
                 print("NOTIFICATION CREATED:", notification.id)
                 print("NOTIFICATION ENGINEER:", notification.engineer_id)
                 print("NOTIFICATION EVENT:", notification.event_type)
+
 
             planned = data.get("planned_visit_date")
 
@@ -2451,6 +2457,7 @@ class ServiceProviderDetailAPIView(APIView):
         return self.put(request, pk)
 
 
+
 class MaintenanceNotificationListAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2467,7 +2474,14 @@ class MaintenanceNotificationListAPIView(APIView):
         )
 
         if isinstance(request.user, Engineer):
-            notifications = notifications.filter(engineer=request.user)
+            notifications = notifications.filter(
+                engineer=request.user
+            )
+        else:
+
+            notifications = notifications.filter(
+                engineer__isnull=True
+            )
 
         total_count = notifications.count()
         unread_count = notifications.filter(is_read=False).count()
@@ -2485,7 +2499,8 @@ class MaintenanceNotificationListAPIView(APIView):
                     "message": notification.message,
                     "event_type": notification.event_type,
                     "engineer": (
-                        notification.engineer.name if notification.engineer else None
+                        notification.engineer.name
+                        if notification.engineer else None
                     ),
                     "is_read": notification.is_read,
                     "created_at": notification.created_at,
@@ -2505,7 +2520,6 @@ class MaintenanceNotificationListAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
 
 class MaintenanceNotificationDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
